@@ -8,7 +8,7 @@ import warnings
 import numpy as np
 import pytest
 import pyvista as pv
-from scipy.constants import c
+from scipy.constants import c, epsilon_0
 from scipy.optimize import brentq
 from scipy.special import j0, j1, jn_zeros, y0, y1
 
@@ -529,6 +529,41 @@ def test_face_split_tilted_plane(tmp_path):
             flat = grid._flat_field_index(grid_type, "face", direction, face[crossed])
             n_listed += np.count_nonzero(flat >= 0)
         assert len(np.unique(grid.face_fractions[grid_type].face)) == n_listed
+
+
+def test_thin_layer_inside_edge(tmp_path):
+    """A dielectric layer of 5% of a cell lies between two node planes, so
+    every node is in vacuum. The x-edges through it keep the layer as a part
+    of their own: with the interface normal along x, their permittivity is
+    the series value 1 / ((1 - t) + t / eps_r). All other edges stay in
+    vacuum, and the layer is reported as a thin feature."""
+    eps_r, t = 4.0, 0.05
+    x0 = 0.42  # inside the cell [0.4, 0.5]
+    pv.Box(bounds=(x0, x0 + t * 0.1, -1, 2, -1, 2)).triangulate().save(
+        tmp_path / "layer.stl"
+    )
+    with pytest.warns(UserWarning, match="thinner than the mesh"):
+        grid = GridFIT3D(
+            *(0, 1) * 3,
+            11,
+            11,
+            11,
+            stl_solids={"layer": str(tmp_path / "layer.stl")},
+            stl_materials={"layer": [eps_r, 1, 0]},
+            geometry_mode="conformal",
+            stl_method="legacy",
+            verbose=0,
+        )
+    assert not grid.region_ids["primal"].any()
+    solver = SolverFIT3D(grid, use_stl=True, verbose=0)
+    eps = 1.0 / (solver.ieps.to_matrix("x")[:-1, 1:-1, 1:-1] * epsilon_0)
+    expected = np.ones_like(eps)
+    # STL vertices are stored in single precision.
+    expected[4] = 1.0 / ((1.0 - t) + t / eps_r)
+    np.testing.assert_allclose(eps, expected, rtol=1e-5)
+    for d in "yz":
+        eps = 1.0 / (solver.ieps.to_matrix(d)[1:-1, 1:-1, 1:-1] * epsilon_0)
+        np.testing.assert_allclose(eps, 1.0)
 
 
 def test_conductor_background_type():

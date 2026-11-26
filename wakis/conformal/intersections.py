@@ -151,28 +151,6 @@ class EdgeIntersections:
             )
 
 
-def edge_fractions_from_crossings(grid, grid_type, direction, crossings):
-    """
-    ``EdgeFractions`` of edges with one crossing each: the part before the
-    crossing lies in the region of the start node, the rest in that of the
-    end node. Per edge, the start row comes first.
-    """
-    start, end = cut_edge_regions(grid, grid_type, direction, crossings.index)
-    n = len(crossings.alpha)
-
-    def interleave(first, second):
-        values = np.empty((2 * n,) + np.shape(first)[1:], dtype=np.result_type(first))
-        values[0::2], values[1::2] = first, second
-        return values
-
-    return EdgeFractions(
-        index=interleave(crossings.index, crossings.index),
-        region=interleave(start, end),
-        fraction=interleave(crossings.alpha, 1.0 - crossings.alpha),
-        normal=interleave(crossings.normal, crossings.normal),
-    )
-
-
 def group_rows(keys):
     """
     Group fraction rows by their item (edge or face): the sorted unique
@@ -504,8 +482,9 @@ def warn_diagnostics(diagnostics):
     if counts["thin_feature"]:
         messages.append(
             f"{counts['thin_feature']} edges contain material layers thinner "
-            "than the mesh resolution; at most one interface per edge is "
-            "represented. Refine the mesh there if these layers matter."
+            "than the mesh resolution; their edge lengths include the layers, "
+            "but the face areas use at most one interface per edge. Refine "
+            "the mesh there if these layers matter."
         )
     if counts["inconsistent"]:
         messages.append(
@@ -579,10 +558,3 @@ def geometry_array_to_field_component(values, kind, direction, shape, fill_value
     result = np.full(shape, fill_value, dtype=dtype)
     result[: source.shape[0], : source.shape[1], : source.shape[2]] = source
     return result
-
-
-def cut_edge_regions(grid, grid_type, direction, index):
-    """Solid IDs at the start and end node of edges (geometry indices)."""
-    region_ids = grid.region_ids[grid_type]
-    end = index + np.eye(3, dtype=np.int64)["xyz".index(direction)]
-    return region_ids[tuple(index.T)], region_ids[tuple(end.T)]
