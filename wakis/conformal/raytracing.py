@@ -26,7 +26,11 @@ import numpy as np
 from vtkmodules.vtkCommonCore import vtkIdList, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkStaticCellLocator
 
-from .intersections import EdgeIntersections, normal_normal_edge_mask
+from .intersections import (
+    EdgeIntersections,
+    edge_fractions_from_crossings,
+    normal_normal_edge_mask,
+)
 
 
 def _trace_grid_line(
@@ -531,24 +535,29 @@ def trace_intersections(grid):
 
     Returns
     -------
-    edge_intersections : dict
-        ``EdgeIntersections`` per grid type and direction.
-    face_intersections : None
+    edge_fractions : dict
+        ``EdgeFractions`` per grid type and direction.
+    face_fractions : None
         Ray tracing leaves the face split to ``intersections.split_faces``.
+    edge_intersections : dict
+        The represented crossings (``EdgeIntersections``) per grid type and
+        direction, for the face split and the mesh plot.
     diagnostics : dict
         Per grid type and direction, ``thin_feature`` and ``inconsistent``
         edges as geometry indices (n, 3).
     """
     alpha_tolerance = 1e-8
     surfaces, facet_planes = _load_stl_surfaces(grid)
-    edge_intersections, diagnostics = {}, {}
+    edge_fractions, edge_intersections, diagnostics = {}, {}, {}
     for grid_type in ("primal", "dual"):
+        edge_fractions[grid_type] = {}
         edge_intersections[grid_type], diagnostics[grid_type] = {}, {}
         for direction in "xyz":
-            (
-                edge_intersections[grid_type][direction],
-                diagnostics[grid_type][direction],
-            ) = _trace_edges(
+            crossings, diagnostics[grid_type][direction] = _trace_edges(
                 grid, grid_type, direction, surfaces, facet_planes, alpha_tolerance
             )
-    return edge_intersections, None, diagnostics
+            edge_intersections[grid_type][direction] = crossings
+            edge_fractions[grid_type][direction] = edge_fractions_from_crossings(
+                grid, grid_type, direction, crossings
+            )
+    return edge_fractions, None, edge_intersections, diagnostics

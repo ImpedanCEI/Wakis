@@ -24,8 +24,9 @@ from .materials import (
 from .plotting import PlotMixinGrid as PlotMixin
 
 # Backends computing the STL intersections in conformal mode: each takes the
-# grid and returns its edge intersections, its face intersections (or None)
-# and its geometry diagnostics (see conformal/intersections.py).
+# grid and returns its edge fractions, its face fractions (or None), its
+# represented crossings (or None) and its geometry diagnostics (see
+# conformal/intersections.py).
 CONFORMAL_BACKENDS = {"raytracing": trace_intersections}
 
 try:
@@ -281,10 +282,13 @@ class GridFIT3D(PlotMixin):
             )
         self.conformal_area_method = conformal_area_method
 
-        # Sparse STL intersections from the conformal backend (see
-        # conformal/intersections.py) and its geometry diagnostics.
+        # Sparse cut data from the conformal backend (see
+        # conformal/intersections.py): the edge and face fractions the
+        # physics reads, the represented crossings (if the backend has
+        # them) and its geometry diagnostics.
+        self.edge_fractions = {}
+        self.face_fractions = {}
         self.edge_intersections = {}
-        self.face_intersections = {}
         self.conformal_diagnostics = {}
 
         # Point-based STL masks on the primal and dual grids
@@ -1035,11 +1039,14 @@ class GridFIT3D(PlotMixin):
         """Classify the nodes and run the selected conformal backend."""
         self._build_region_ids()
         backend = CONFORMAL_BACKENDS[self.conformal_method]
-        self.edge_intersections, backend_faces, self.conformal_diagnostics = backend(
-            self
-        )
+        (
+            self.edge_fractions,
+            backend_faces,
+            self.edge_intersections,
+            self.conformal_diagnostics,
+        ) = backend(self)
         if self.conformal_area_method == "straight_line":
-            self.face_intersections = {
+            self.face_fractions = {
                 grid_type: split_faces(self, grid_type, edges)
                 for grid_type, edges in self.edge_intersections.items()
             }
@@ -1049,7 +1056,7 @@ class GridFIT3D(PlotMixin):
                 "fractions; use conformal_area_method='straight_line'."
             )
         else:
-            self.face_intersections = backend_faces
+            self.face_fractions = backend_faces
         warn_diagnostics(self.conformal_diagnostics)
 
     def _flat_field_index(self, grid_type, kind, direction, index):

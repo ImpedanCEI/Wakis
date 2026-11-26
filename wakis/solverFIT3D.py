@@ -259,7 +259,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         # The cut-cell data exists once the grid has traced its STL solids.
         conformal = (
             self.grid.geometry_mode == "conformal"
-            and "primal" in self.grid.edge_intersections
+            and "primal" in self.grid.edge_fractions
         )
         if use_stl and conformal:
             # From here on, self.L and self.iA are the cut primal metrics.

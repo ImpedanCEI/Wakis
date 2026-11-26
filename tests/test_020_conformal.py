@@ -366,13 +366,16 @@ def test_coincident_wall(tmp_path):
             flat = g._flat_field_index("primal", "edge", direction, cuts.index[pair])
             edges.append(np.column_stack((flat, cuts.alpha[pair])))
         edges = np.concatenate(edges)
-        faces = g.face_intersections["primal"]
-        split = (faces.region_a == 0) & (faces.region_b == slab)
+        # PEC parts of the faces split between PEC and the slab.
+        parts = g.face_fractions["primal"]
+        split = (parts.region == 0) & np.isin(
+            parts.face, parts.face[parts.region == slab]
+        )
         return (
             edges[:, 0].astype(int),
             edges[:, 1],
-            faces.face[split],
-            faces.fraction_a[split],
+            parts.face[split],
+            parts.fraction[split],
         )
 
     edges, alpha, faces, fraction = wall(grid)
@@ -525,7 +528,7 @@ def test_face_split_tilted_plane(tmp_path):
                     assert area(polygon) == pytest.approx(fraction * face_area)
             flat = grid._flat_field_index(grid_type, "face", direction, face[crossed])
             n_listed += np.count_nonzero(flat >= 0)
-        assert len(grid.face_intersections[grid_type].face) == n_listed
+        assert len(np.unique(grid.face_fractions[grid_type].face)) == n_listed
 
 
 def test_conductor_background_type():

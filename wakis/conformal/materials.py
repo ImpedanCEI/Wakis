@@ -18,8 +18,8 @@ import numpy as np
 from .intersections import (
     _gather,
     _sparse_lookup,
-    cut_edge_regions,
     geometry_array_to_field_component,
+    group_rows,
 )
 from .metrics import conductor_cuts
 
@@ -37,14 +37,83 @@ def region_material_table(grid, eps_r_bg, mu_r_bg, sigma_bg):
     return {"eps_r": table[:, 0], "mu_r": table[:, 1], "sigma": table[:, 2]}
 
 
-def _harmonic_mean(alpha, start_values, end_values):
+def _first_row(row_item, n_items):
+    """Position of the first row of every item (each item has a row)."""
+    order = np.argsort(row_item, kind="stable")
+    return order[np.searchsorted(row_item[order], np.arange(n_items))]
+
+
+def _edge_parts(grid, region_values, axis, line_grid):
     """
-    Series average along an edge, ``alpha`` of it in the start region.
-    A zero value (an insulator for sigma) makes the average zero.
+    Cut edges of one DOF component with a field DOF, from their fraction
+    rows.
+
+    Returns
+    -------
+    edge_dof : ndarray of int
+        DOF indices within the component of the cut edges (any type: their
+        normal and midpoint region also serve an uncut face).
+    normal_normal : ndarray of bool
+        Edges with all parts in normal materials.
+    series : ndarray of float
+        Series (harmonic) value along the edge, sum of fraction / value
+        inverted; a zero value (an insulator for sigma) makes it zero.
+    midpoint_region : ndarray of int
+        Region of the part longer than half the edge, -1 if none (a
+        crossing exactly at the midpoint).
+    normal : ndarray of float, shape (n, 3)
+        Interface normal of the edge (of its first part).
     """
+    is_normal, _ = grid._region_type_flags()
+    N = grid.Nx * grid.Ny * grid.Nz
+    direction = "xyz"[axis]
+    parts = grid.edge_fractions[line_grid][direction]
+    # Dual edges in the boundary planes have no DOF.
+    flat = grid._flat_field_index(line_grid, "edge", direction, parts.index)
+    has_dof = flat >= 0
+    region = parts.region[has_dof]
+    fraction = parts.fraction[has_dof]
+    edge_dof, row_edge = group_rows(flat[has_dof] - axis * N)
+    n = len(edge_dof)
+
+    def per_edge(weights):
+        return np.bincount(row_edge, weights=weights, minlength=n)
+
+    normal_normal = per_edge(~is_normal[region]) == 0
+    values = region_values[region]
     with np.errstate(divide="ignore", invalid="ignore"):
-        mean = 1.0 / (alpha / start_values + (1.0 - alpha) / end_values)
-    return np.where((start_values == 0.0) | (end_values == 0.0), 0.0, mean)
+        series = 1.0 / per_edge(fraction / values)
+    series = np.where(per_edge(values == 0.0) > 0, 0.0, series)
+    midpoint_region = np.full(n, -1, dtype=np.int64)
+    longer = fraction > 0.5
+    midpoint_region[row_edge[longer]] = region[longer]
+    normal = parts.normal[has_dof][_first_row(row_edge, n)]
+    return edge_dof, normal_normal, series, midpoint_region, normal
+
+
+def _face_parts(grid, region_values, axis, face_grid):
+    """
+    Normal-normal cut faces of one DOF component, from their fraction rows:
+    DOF indices within the component, area-weighted arithmetic (parallel)
+    value and interface normal (of the first part).
+    """
+    is_normal, _ = grid._region_type_flags()
+    N = grid.Nx * grid.Ny * grid.Nz
+    parts = grid.face_fractions[face_grid]
+    in_component = parts.face // N == axis
+    region = parts.region[in_component]
+    fraction = parts.fraction[in_component]
+    face_dof, row_face = group_rows(parts.face[in_component] % N)
+    n = len(face_dof)
+
+    def per_face(weights):
+        return np.bincount(row_face, weights=weights, minlength=n)
+
+    normal_normal = per_face(~is_normal[region]) == 0
+    total = per_face(fraction)
+    mean = per_face(fraction / total[row_face] * region_values[region])
+    normal = parts.normal[in_component][_first_row(row_face, n)]
+    return face_dof[normal_normal], mean[normal_normal], normal[normal_normal]
 
 
 def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-12):
@@ -76,38 +145,10 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
         The diagonal material there; NaN where it cannot be formed.
     """
     shape = (grid.Nx, grid.Ny, grid.Nz)
-    N = grid.Nx * grid.Ny * grid.Nz
-    is_normal, _ = grid._region_type_flags()
-
-    # Cut edges of this component (any type: their normal and position also
-    # serve an uncut face) and the normal-normal ones among them.
-    direction = "xyz"[axis]
-    edges = grid.edge_intersections[line_grid][direction]
-    # Dual edges in the boundary planes have no DOF.
-    flat = grid._flat_field_index(line_grid, "edge", direction, edges.index)
-    has_dof = flat >= 0
-    edge_dof = flat[has_dof] - axis * N
-    edge_alpha = edges.alpha[has_dof]
-    edge_normal = edges.normal[has_dof]
-    start, end = cut_edge_regions(grid, line_grid, direction, edges.index[has_dof])
-    edge_nn = is_normal[start] & is_normal[end]
-
-    # Normal-normal cut faces of this component.
-    faces = grid.face_intersections[face_grid]
-    face_nn = (
-        (faces.face // N == axis)
-        & is_normal[faces.region_a]
-        & is_normal[faces.region_b]
+    edge_dof, edge_nn, edge_series, edge_midpoint, edge_normal = _edge_parts(
+        grid, region_values, axis, line_grid
     )
-    face_dof = faces.face[face_nn] % N
-    fraction_a = faces.fraction_a[face_nn]
-    fraction_b = 1.0 - fraction_a
-    total = fraction_a + fraction_b
-    face_mean = (
-        fraction_a / total * region_values[faces.region_a[face_nn]]
-        + fraction_b / total * region_values[faces.region_b[face_nn]]
-    )
-    face_normal = faces.normal[face_nn]
+    face_dof, face_mean, face_normal = _face_parts(grid, region_values, axis, face_grid)
 
     dof = np.union1d(edge_dof[edge_nn], face_dof)
     at_edge = _sparse_lookup(edge_dof, dof)
@@ -131,7 +172,6 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
     dof_start = region_ids[tuple(node.T)]
     dof_end = region_ids[tuple(node_end.T)]
 
-    alpha = _gather(edge_alpha, at_edge, np.nan)
     normal = np.where(
         has_edge[:, None],
         _gather(edge_normal, at_edge, np.nan),
@@ -145,13 +185,15 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
     # region of the edge midpoint, which it passes through.
     perp = np.where(
         line_cut,
-        _harmonic_mean(alpha, region_values[dof_start], region_values[dof_end]),
+        _gather(edge_series, at_edge, np.nan),
         np.where(dof_start == dof_end, region_values[dof_start], np.nan),
     )
     perp = np.where(exists, perp, np.nan)
-    # Crossing before the midpoint (alpha < 0.5): midpoint in the end region.
-    # NaN alpha (uncut edge) compares False and selects the start region.
-    midpoint_region = np.where(alpha < 0.5, dof_end, dof_start)
+    # The region holding more than half of the edge holds its midpoint; an
+    # uncut edge and a crossing exactly at the midpoint give the start
+    # region.
+    midpoint = _gather(edge_midpoint, at_edge, -1).astype(np.int64)
+    midpoint_region = np.where(midpoint >= 0, midpoint, dof_start)
     parallel = np.where(
         face_cut,
         _gather(face_mean, at_face, np.nan),
@@ -189,7 +231,7 @@ def conformal_materials(grid, region_values):
     Parameters
     ----------
     grid : GridFIT3D
-        Conformal grid with ``edge_intersections`` and ``face_intersections``.
+        Conformal grid with ``edge_fractions`` and ``face_fractions``.
     region_values : dict
         ``eps_r``, ``mu_r`` and ``sigma`` per solid ID
         (``region_material_table``).

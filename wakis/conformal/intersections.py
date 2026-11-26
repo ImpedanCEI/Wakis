@@ -7,24 +7,27 @@
 Shared cut data of the conformal geometry.
 
 A conformal engine (``raytracing.py``) intersects the STL solids with the
-primal and dual grid and describes the result with two sparse lists per
-grid, one record per cut edge (``EdgeIntersections``) and per cut face
-(``FaceIntersections``). This module holds that shared data and what every
-engine uses alike:
+primal and dual grid. Every engine describes the result with the same
+sparse data, which is all the physics (``metrics.py``, ``stabilization.py``,
+``materials.py``) reads:
 
-- the geometric split of faces along their cut points (``split_faces``,
-  ``face_polygons``);
-- the geometry diagnostics (``edge_diagnostic_masks``, ``warn_diagnostics``);
-- the mapping of geometry arrays to field DOFs
-  (``geometry_array_to_field_component``).
+- ``EdgeFractions``: per grid and direction, one row per part of a cut edge
+  in one region, with its share of the edge length;
+- ``FaceFractions``: per grid, one row per part of a cut face in one
+  region, with its share of the face area.
 
-The physics built on this data is in ``metrics.py``, ``stabilization.py``
-and ``materials.py``.
+Edges and faces that are not listed lie in the region of their nodes.
+Engines that resolve single crossings per edge may also provide them
+(``EdgeIntersections``); the straight-line face split (``split_faces``,
+``face_polygons``) and the mesh plot use them. This module further holds the
+geometry diagnostics (``edge_diagnostic_masks``, ``warn_diagnostics``) and
+the mapping of geometry arrays to field DOFs
+(``geometry_array_to_field_component``).
 
 Edges are given by their geometry index (i, j, k) within their edge family,
-faces by their flat field index (see ``GridFIT3D._flat_field_index``); the
-solid IDs on both sides of an edge are those of its end nodes
-(``GridFIT3D.region_ids``). Edges and faces that are not listed are uncut.
+faces by their flat field index (see ``GridFIT3D._flat_field_index``).
+Region IDs are the solid IDs of ``GridFIT3D.region_ids``, 0 being the
+background.
 """
 
 import warnings
@@ -34,15 +37,96 @@ import numpy as np
 
 
 @dataclass
+class EdgeFractions:
+    """
+    Cut edges of one grid (primal or dual) and one direction, one row per
+    part of an edge in one region.
+
+    The fractions of the rows of one edge add up to 1; an edge that is not
+    listed lies in the region of its two end nodes. On the dual grid only
+    edges between normal materials are listed, since conductor walls never
+    cut the dual metric. Dual edges in the domain boundary planes are
+    included: they have no field DOF but bound the boundary dual faces.
+
+    Attributes
+    ----------
+    index : ndarray of int64, shape (n, 3)
+        Geometry index (i, j, k) of the edge in its edge family, e.g.
+        shape (Nx-1, Ny, Nz) for primal x-edges.
+    region : ndarray of int, shape (n,)
+        Region ID of the part.
+    fraction : ndarray of float, shape (n,)
+        Share of the edge length in that region, 0 to 1.
+    normal : ndarray of float, shape (n, 3)
+        Unit normal of the interface bounding the part; its sign is not
+        used.
+    """
+
+    index: np.ndarray
+    region: np.ndarray
+    fraction: np.ndarray
+    normal: np.ndarray
+
+    def __post_init__(self):
+        n = len(self.fraction)
+        if (
+            np.shape(self.index) != (n, 3)
+            or len(self.region) != n
+            or np.shape(self.normal) != (n, 3)
+        ):
+            raise ValueError(
+                "EdgeFractions needs index (n, 3), region (n,), fraction (n,) "
+                "and normal (n, 3)."
+            )
+
+
+@dataclass
+class FaceFractions:
+    """
+    Cut faces of one grid (primal or dual), one row per part of a face in
+    one region.
+
+    The fractions of the rows of one face add up to 1; a face that is not
+    listed lies in the region of its corners. On the dual grid only faces
+    between normal materials are listed.
+
+    Attributes
+    ----------
+    face : ndarray of int64, shape (m,)
+        Flat field index of the face.
+    region : ndarray of int, shape (m,)
+        Region ID of the part.
+    fraction : ndarray of float, shape (m,)
+        Share of the face area in that region, 0 to 1.
+    normal : ndarray of float, shape (m, 3)
+        Unit normal of the interface in the face (NaN if unknown); its sign
+        is not used.
+    """
+
+    face: np.ndarray
+    region: np.ndarray
+    fraction: np.ndarray
+    normal: np.ndarray
+
+    def __post_init__(self):
+        m = len(self.face)
+        if len(self.region) != m or len(self.fraction) != m:
+            raise ValueError(
+                "FaceFractions needs face, region and fraction of equal length."
+            )
+        if np.shape(self.normal) != (m, 3):
+            raise ValueError("FaceFractions needs normal of shape (m, 3).")
+
+
+@dataclass
 class EdgeIntersections:
     """
-    Cut edges of one grid (primal or dual) and one direction.
+    Represented crossings of the cut edges of one grid and one direction
+    (optional engine output).
 
-    On the primal grid every edge whose end nodes have different solid IDs
-    is cut; on the dual grid only edges between two different normal
-    materials, since conductor walls never cut the dual metric. Each edge
-    carries one crossing. Dual edges in the domain boundary planes are
-    included: they have no field DOF but bound the boundary dual faces.
+    One crossing per edge, for engines that resolve them (ray tracing):
+    the straight-line face split and the mesh plot use them. Dual edges in
+    the domain boundary planes are included.
 
     Attributes
     ----------
@@ -67,43 +151,36 @@ class EdgeIntersections:
             )
 
 
-@dataclass
-class FaceIntersections:
+def edge_fractions_from_crossings(grid, grid_type, direction, crossings):
     """
-    Cut faces of one grid (primal or dual).
-
-    Each face is split between two solids. On the primal grid every such
-    face is listed; on the dual grid only faces between two different
-    normal materials.
-
-    Attributes
-    ----------
-    face : ndarray of int64, shape (m,)
-        Flat field index of the face.
-    region_a, region_b : ndarray of int, shape (m,)
-        Solid IDs of the two parts, ``region_a < region_b``.
-    fraction_a : ndarray of float, shape (m,)
-        Area fraction of ``region_a``; ``region_b`` has ``1 - fraction_a``.
-    normal : ndarray of float, shape (m, 3)
-        Unit normal of the interface in the face (NaN if unknown); its sign
-        is not used.
+    ``EdgeFractions`` of edges with one crossing each: the part before the
+    crossing lies in the region of the start node, the rest in that of the
+    end node. Per edge, the start row comes first.
     """
+    start, end = cut_edge_regions(grid, grid_type, direction, crossings.index)
+    n = len(crossings.alpha)
 
-    face: np.ndarray
-    region_a: np.ndarray
-    region_b: np.ndarray
-    fraction_a: np.ndarray
-    normal: np.ndarray
+    def interleave(first, second):
+        values = np.empty((2 * n,) + np.shape(first)[1:], dtype=np.result_type(first))
+        values[0::2], values[1::2] = first, second
+        return values
 
-    def __post_init__(self):
-        m = len(self.face)
-        if any(len(v) != m for v in (self.region_a, self.region_b, self.fraction_a)):
-            raise ValueError(
-                "FaceIntersections needs face, region_a, region_b and fraction_a "
-                "of equal length."
-            )
-        if np.shape(self.normal) != (m, 3):
-            raise ValueError("FaceIntersections needs normal of shape (m, 3).")
+    return EdgeFractions(
+        index=interleave(crossings.index, crossings.index),
+        region=interleave(start, end),
+        fraction=interleave(crossings.alpha, 1.0 - crossings.alpha),
+        normal=interleave(crossings.normal, crossings.normal),
+    )
+
+
+def group_rows(keys):
+    """
+    Group fraction rows by their item (edge or face): the sorted unique
+    keys and, per row, the position of its item among them. Sums over the
+    rows of an item (``np.bincount`` with this position) add the rows in
+    their order.
+    """
+    return np.unique(keys, return_inverse=True)
 
 
 def _sparse_lookup(keys, query):
@@ -344,7 +421,8 @@ def split_faces(grid, grid_type, edges):
 
     Returns
     -------
-    FaceIntersections
+    FaceFractions
+        Two rows per split face, the lower region ID first.
     """
     shape = np.array(grid.region_ids[grid_type].shape)
     records = {"face": [], "regions": [], "fraction_a": [], "normal": []}
@@ -377,13 +455,14 @@ def split_faces(grid, grid_type, edges):
     face = np.concatenate(records["face"]).astype(np.int64)
     keep = face >= 0
     regions = np.concatenate(records["regions"])[keep]
+    fraction_a = np.concatenate(records["fraction_a"])[keep]
+    normal = np.concatenate(records["normal"])[keep]
     dtype = grid.region_ids[grid_type].dtype
-    return FaceIntersections(
-        face=face[keep],
-        region_a=regions[:, 0].astype(dtype),
-        region_b=regions[:, 1].astype(dtype),
-        fraction_a=np.concatenate(records["fraction_a"])[keep],
-        normal=np.concatenate(records["normal"])[keep],
+    return FaceFractions(
+        face=np.repeat(face[keep], 2),
+        region=regions.reshape(-1).astype(dtype),
+        fraction=np.column_stack((fraction_a, 1.0 - fraction_a)).reshape(-1),
+        normal=np.repeat(normal, 2, axis=0),
     )
 
 

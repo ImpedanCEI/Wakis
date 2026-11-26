@@ -15,12 +15,31 @@ handled through the effective materials (``materials.py``).
 import numpy as np
 
 from ..field import Field
-from .intersections import cut_edge_regions
+from .intersections import group_rows
+
+
+def _normal_share(grid, keys, regions, fractions):
+    """
+    Per item (edge or face): its share in normal material, summed over its
+    rows, and whether it has parts both in a normal material and in a
+    conductor. A part counts by its region, also with a zero share (a
+    crossing on a node).
+    """
+    is_normal, is_conductor = grid._region_type_flags()
+    items, row_item = group_rows(keys)
+    n = len(items)
+    share = np.bincount(row_item, weights=fractions * is_normal[regions], minlength=n)
+    has_normal = np.bincount(row_item, weights=is_normal[regions], minlength=n) > 0
+    has_conductor = (
+        np.bincount(row_item, weights=is_conductor[regions], minlength=n) > 0
+    )
+    return items, row_item, share, has_normal & has_conductor
 
 
 def conductor_cuts(grid):
     """
-    Primal edges and faces cut by a PEC/SIBC wall.
+    Primal edges and faces cut by a PEC/SIBC wall: the edges and faces with
+    parts both in a normal material and in a conductor.
 
     Returns
     -------
@@ -29,35 +48,34 @@ def conductor_cuts(grid):
         material.
     face, face_fraction, face_normal_region : ndarray
         Flat indices of the cut faces, the area fraction of their normal
-        part and its solid ID.
+        part and the solid ID of its largest normal part.
     """
-    is_normal, is_conductor = grid._region_type_flags()
+    is_normal, _ = grid._region_type_flags()
 
     edges, edge_fractions = [], []
-    for direction, cuts in grid.edge_intersections["primal"].items():
-        start, end = cut_edge_regions(grid, "primal", direction, cuts.index)
-        to_conductor = is_normal[start] & is_conductor[end]
-        from_conductor = is_conductor[start] & is_normal[end]
-        selected = to_conductor | from_conductor
-        edges.append(
-            grid._flat_field_index("primal", "edge", direction, cuts.index[selected])
-        )
-        edge_fractions.append(
-            np.where(to_conductor, cuts.alpha, 1.0 - cuts.alpha)[selected]
-        )
+    for direction, parts in grid.edge_fractions["primal"].items():
+        flat = grid._flat_field_index("primal", "edge", direction, parts.index)
+        edge, _, share, cut = _normal_share(grid, flat, parts.region, parts.fraction)
+        edges.append(edge[cut])
+        edge_fractions.append(share[cut])
 
-    faces = grid.face_intersections["primal"]
-    a_normal = is_normal[faces.region_a] & is_conductor[faces.region_b]
-    b_normal = is_conductor[faces.region_a] & is_normal[faces.region_b]
-    conductor_face = a_normal | b_normal
-    face_fraction = np.where(a_normal, faces.fraction_a, 1.0 - faces.fraction_a)
-    normal_region = np.where(a_normal, faces.region_a, faces.region_b)
+    parts = grid.face_fractions["primal"]
+    face, row_face, share, cut = _normal_share(
+        grid, parts.face, parts.region, parts.fraction
+    )
+    # Largest normal part of each face: after sorting the rows by face and
+    # normal share, the last row of each face.
+    normal_share = np.where(is_normal[parts.region], parts.fraction, -1.0)
+    order = np.lexsort((normal_share, row_face))
+    last = np.ones(len(order), dtype=bool)
+    last[:-1] = row_face[order][1:] != row_face[order][:-1]
+    normal_region = parts.region[order][last]
     return (
         np.concatenate(edges),
         np.concatenate(edge_fractions),
-        faces.face[conductor_face],
-        face_fraction[conductor_face],
-        normal_region[conductor_face],
+        face[cut],
+        share[cut],
+        normal_region[cut],
     )
 
 

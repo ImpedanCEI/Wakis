@@ -1829,7 +1829,7 @@ class PlotMixinSolver:
                 # Faces cut by a conductor wall and split in the contract:
                 # draw the part in the normal material and the conductor
                 # part separately.
-                listed = mixed & np.isin(flat, grid.face_intersections["primal"].face)
+                listed = mixed & np.isin(flat, grid.face_fractions["primal"].face)
                 split = face_polygons(
                     grid,
                     "primal",
