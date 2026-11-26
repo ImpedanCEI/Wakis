@@ -4,15 +4,15 @@
 # ########################################### #
 
 """
-Ray-tracing backend of the conformal geometry.
+Ray-tracing engine of the conformal geometry.
 
 Every primal grid line, and every dual grid line holding an edge between two
 normal materials, is intersected exactly with the STL triangles (VTK
 ``IntersectWithLine``). Per edge, the crossings are grouped, checked against
 the node classification and reduced to one represented crossing. The result
-is the sparse edge contract of ``intersection.py`` (``EdgeIntersections``
-per grid and direction) plus the geometry diagnostics; the faces are split
-in ``intersection.py``, the same for every backend.
+is the shared cut data of ``intersections.py`` (``EdgeIntersections`` per
+grid and direction) plus the geometry diagnostics; the faces are split in
+``intersections.py``.
 
 The entry point is ``trace_intersections(grid)``, called by
 ``GridFIT3D._build_intersections`` for ``conformal_method="raytracing"``.
@@ -26,7 +26,7 @@ import numpy as np
 from vtkmodules.vtkCommonCore import vtkIdList, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkStaticCellLocator
 
-from .intersection import EdgeIntersections, normal_normal_edge_mask
+from .intersections import EdgeIntersections, normal_normal_edge_mask
 
 
 def _trace_grid_line(
@@ -534,7 +534,7 @@ def trace_intersections(grid):
     edge_intersections : dict
         ``EdgeIntersections`` per grid type and direction.
     face_intersections : None
-        Ray tracing leaves the face split to ``intersection.split_faces``.
+        Ray tracing leaves the face split to ``intersections.split_faces``.
     diagnostics : dict
         Per grid type and direction, ``thin_feature`` and ``inconsistent``
         edges as geometry indices (n, 3).

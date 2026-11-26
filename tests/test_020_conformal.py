@@ -13,7 +13,7 @@ from scipy.optimize import brentq
 from scipy.special import j0, j1, jn_zeros, y0, y1
 
 from wakis import GridFIT3D, SolverFIT3D, WakeSolver
-from wakis.intersection import (
+from wakis.conformal.intersections import (
     edge_diagnostic_masks,
     face_polygons,
     geometry_array_to_field_component,

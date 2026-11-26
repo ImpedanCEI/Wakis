@@ -9,7 +9,7 @@ import pyvista as pv
 from scipy.constants import epsilon_0 as eps_0
 from scipy.constants import mu_0
 
-from .intersection import face_polygons
+from .conformal.intersections import face_polygons
 
 
 class PlotMixinSolver:

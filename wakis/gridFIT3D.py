@@ -12,9 +12,9 @@ import pyvista as pv
 from scipy.optimize import least_squares
 from vtkmodules.vtkFiltersModeling import vtkSelectEnclosedPoints
 
-from .conformal import trace_intersections
+from .conformal.intersections import split_faces, warn_diagnostics
+from .conformal.raytracing import trace_intersections
 from .field import Field
-from .intersection import split_faces, warn_diagnostics
 from .logger import Logger
 from .materials import (
     VALID_MATERIAL_TYPES,
@@ -25,7 +25,7 @@ from .plotting import PlotMixinGrid as PlotMixin
 
 # Backends computing the STL intersections in conformal mode: each takes the
 # grid and returns its edge intersections, its face intersections (or None)
-# and its geometry diagnostics (see intersection.py).
+# and its geometry diagnostics (see conformal/intersections.py).
 CONFORMAL_BACKENDS = {"raytracing": trace_intersections}
 
 try:
@@ -282,7 +282,7 @@ class GridFIT3D(PlotMixin):
         self.conformal_area_method = conformal_area_method
 
         # Sparse STL intersections from the conformal backend (see
-        # intersection.py) and its geometry diagnostics.
+        # conformal/intersections.py) and its geometry diagnostics.
         self.edge_intersections = {}
         self.face_intersections = {}
         self.conformal_diagnostics = {}

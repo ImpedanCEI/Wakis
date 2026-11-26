@@ -14,13 +14,14 @@ from scipy.sparse import csc_matrix as sparse_mat
 from scipy.sparse import diags, hstack, vstack
 
 from .boundaries import BCsMixin
-from .field import Field
-from .intersection import (
-    conformal_materials,
-    conformal_metrics,
+from .conformal.materials import conformal_materials, region_material_table
+from .conformal.metrics import conductor_cuts, cut_metrics
+from .conformal.stabilization import (
+    area_floor,
     eliminate_small_edges,
-    region_material_table,
+    select_small_edges,
 )
+from .field import Field
 from .logger import Logger
 from .materials import VALID_MATERIAL_TYPES, material_lib
 from .plotting import PlotMixinSolver as PlotMixin
@@ -262,14 +263,16 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         )
         if use_stl and conformal:
             # From here on, self.L and self.iA are the cut primal metrics.
-            self.L, self.iA, self.area_floored_faces, self._small_cut_edges = (
-                conformal_metrics(
-                    self.grid,
-                    self.L,
-                    self.iA,
-                    self.conformal_area_floor,
-                    self.conformal_min_edge_fraction,
-                )
+            edge, edge_fraction, face, face_fraction, _ = conductor_cuts(self.grid)
+            face_fraction, floored = area_floor(
+                face_fraction, self.conformal_area_floor
+            )
+            self.L, self.iA = cut_metrics(
+                self.grid, self.L, self.iA, edge, edge_fraction, face, face_fraction
+            )
+            self.area_floored_faces = face[floored]
+            self._small_cut_edges = select_small_edges(
+                edge, edge_fraction, self.conformal_min_edge_fraction
             )
             self.n_area_floored = len(self.area_floored_faces)
 
@@ -979,7 +982,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
     def _apply_stl_materials_conformal(self):
         """
         Assign STL materials from the conformal geometry
-        (``intersection.conformal_materials``), then remove nearly covered
+        (``conformal.materials.conformal_materials``), then remove nearly covered
         conductor-cut edges of the area floor.
         """
         self.stl_solids = self.grid.stl_solids
