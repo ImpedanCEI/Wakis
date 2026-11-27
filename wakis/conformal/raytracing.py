@@ -343,7 +343,8 @@ def _resolve_edge(grid, hits, axis, start, end, start_inside, planar, alpha_tole
         from the represented crossing; with several interfaces, or a layer
         inside an edge with the same region at both ends, from the
         reconstructed pieces (``normal``: of the first interface bounding
-        the region).
+        the region). Normal layers inside an edge between two conductor
+        nodes are not listed.
     thin_feature, inconsistent : bool
         Diagnostics of the edge.
     """
@@ -405,6 +406,13 @@ def _resolve_edge(grid, hits, axis, start, end, start_inside, planar, alpha_tole
             share, normal = parts.get(region, (0.0, boundary["normal"]))
             parts[region] = (share + width, normal)
     parts = [(region, share, normal) for region, (share, normal) in parts.items()]
+    # A normal layer between two conductor nodes would open the edge, but
+    # the faces around it cannot follow: their areas are reconstructed
+    # from one interface per edge. The edge stays closed in its conductor
+    # endpoints rather than combining an open edge with full face areas.
+    closed = grid._is_conductor_region(start) and grid._is_conductor_region(end)
+    if closed:
+        parts = []
 
     # Same material at both ends: no interface to represent.
     if start == end:
@@ -420,7 +428,7 @@ def _resolve_edge(grid, hits, axis, start, end, start_inside, planar, alpha_tole
     else:
         representative = min(candidates, key=lambda hit: abs(hit["alpha"] - 0.5))
     crossing = {"alpha": representative["alpha"], "normal": representative["normal"]}
-    if len(regions) == 2:
+    if len(regions) == 2 or closed:
         parts = [
             (start, crossing["alpha"], crossing["normal"]),
             (end, 1.0 - crossing["alpha"], crossing["normal"]),

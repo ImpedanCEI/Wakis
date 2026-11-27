@@ -566,6 +566,39 @@ def test_thin_layer_inside_edge(tmp_path):
         np.testing.assert_allclose(eps, 1.0)
 
 
+def test_thin_gap_in_conductor(tmp_path):
+    """A dielectric gap of 30% of a cell lies between two node planes of a
+    PEC background, so every node is in PEC. Ray tracing reconstructs face
+    areas from one interface per edge and cannot give the faces around the
+    gap their open area, so it does not list the gap: the edges stay closed
+    in their conductor endpoints and all electric DOFs are eliminated
+    (ieps = 0). The thin feature is reported."""
+    t = 0.3
+    x0 = 0.42  # inside the cell [0.4, 0.5]
+    pv.Box(bounds=(x0, x0 + t * 0.1, -1, 2, -1, 2)).triangulate().save(
+        tmp_path / "gap.stl"
+    )
+    with pytest.warns(UserWarning, match="thinner than the mesh"):
+        grid = GridFIT3D(
+            *(0, 1) * 3,
+            11,
+            11,
+            11,
+            stl_solids={"gap": str(tmp_path / "gap.stl")},
+            stl_materials={"gap": [4.0, 1, 0]},
+            stl_material_types={"gap": "normal"},
+            bg_material_type="pec",
+            conformal_stabilization="area_floor",
+            geometry_mode="conformal",
+            stl_method="legacy",
+            verbose=0,
+        )
+    assert not grid.region_ids["primal"].any()
+    solver = SolverFIT3D(grid, bg="pec", use_stl=True, verbose=0)
+    for d in "xyz":
+        assert not solver.ieps.to_matrix(d)[1:-1, 1:-1, 1:-1].any()
+
+
 def test_conductor_background_type():
     """A conformal grid without bg_material_type traces its cuts with a
     normal background, so a PEC solver background is rejected."""

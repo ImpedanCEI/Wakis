@@ -7,7 +7,9 @@
 Effective materials of the conformal geometry.
 
 Every FIT DOF takes the material of its edge, and at cut edges and faces an
-effective material: the material of the normal part at PEC/SIBC walls, and
+effective material from the measured cut data, which takes precedence over
+the node classification: at PEC/SIBC walls the series value over the
+normal parts of an edge (the material of the normal part of a face), and
 at normal-normal interfaces the diagonal average of the series (harmonic)
 value along the DOF edge and the parallel (arithmetic) value over its face,
 weighted by the interface normal.
@@ -56,8 +58,12 @@ def _edge_parts(grid, region_values, axis, line_grid):
     normal_normal : ndarray of bool
         Edges with all parts in normal materials.
     series : ndarray of float
-        Series (harmonic) value along the edge, sum of fraction / value
-        inverted; a zero value (an insulator for sigma) makes it zero.
+        Series (harmonic) value along the part of the edge in normal
+        materials, open length over the sum of fraction / value; a zero
+        value (an insulator for sigma) makes it zero, NaN without an open
+        part.
+    open_share : ndarray of float
+        Fraction of the edge in normal materials.
     midpoint_region : ndarray of int
         Region of the part longer than half the edge, -1 if none (a
         crossing exactly at the midpoint).
@@ -79,16 +85,19 @@ def _edge_parts(grid, region_values, axis, line_grid):
     def per_edge(weights):
         return np.bincount(row_edge, weights=weights, minlength=n)
 
-    normal_normal = per_edge(~is_normal[region]) == 0
+    in_normal = is_normal[region]
+    normal_normal = per_edge(~in_normal) == 0
     values = region_values[region]
+    open_share = per_edge(fraction * in_normal)
     with np.errstate(divide="ignore", invalid="ignore"):
-        series = 1.0 / per_edge(fraction / values)
-    series = np.where(per_edge(values == 0.0) > 0, 0.0, series)
+        series = open_share / per_edge(np.where(in_normal, fraction / values, 0.0))
+    series = np.where(per_edge(in_normal & (values == 0.0)) > 0, 0.0, series)
+    series = np.where(open_share > 0.0, series, np.nan)
     midpoint_region = np.full(n, -1, dtype=np.int64)
     longer = fraction > 0.5
     midpoint_region[row_edge[longer]] = region[longer]
     normal = parts.normal[has_dof][_first_row(row_edge, n)]
-    return edge_dof, normal_normal, series, midpoint_region, normal
+    return edge_dof, normal_normal, series, midpoint_region, normal, open_share
 
 
 def _face_parts(grid, region_values, axis, face_grid):
@@ -145,7 +154,7 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
         The diagonal material there; NaN where it cannot be formed.
     """
     shape = (grid.Nx, grid.Ny, grid.Nz)
-    edge_dof, edge_nn, edge_series, edge_midpoint, edge_normal = _edge_parts(
+    edge_dof, edge_nn, edge_series, edge_midpoint, edge_normal, _ = _edge_parts(
         grid, region_values, axis, line_grid
     )
     face_dof, face_mean, face_normal = _face_parts(grid, region_values, axis, face_grid)
@@ -154,7 +163,6 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
     at_edge = _sparse_lookup(edge_dof, dof)
     at_face = _sparse_lookup(face_dof, dof)
     has_edge = at_edge >= 0
-    line_cut = _gather(edge_nn, at_edge, False).astype(bool)
     face_cut = at_face >= 0
 
     # The DOF's own edge: its end regions, and whether it exists (high ghost
@@ -182,9 +190,10 @@ def _diagonal_material(grid, region_values, axis, line_grid, face_grid, tol=1e-1
 
     # Where only one of edge and face is cut, the uncut one lies in a single
     # region: an uncut edge in its endpoint region, an uncut face in the
-    # region of the edge midpoint, which it passes through.
+    # region of the edge midpoint, which it passes through. A cut edge
+    # always takes its measured parts, never its endpoint regions.
     perp = np.where(
-        line_cut,
+        has_edge,
         _gather(edge_series, at_edge, np.nan),
         np.where(dof_start == dof_end, region_values[dof_start], np.nan),
     )
@@ -220,9 +229,12 @@ def conformal_materials(grid, region_values):
     Every DOF first takes the material of its edge endpoints (primal edges
     for E, dual edges for H): the region material if both lie in one region,
     the mean over the normal-material endpoints otherwise, and a conductor
-    (eps_r = inf) if both lie in PEC/SIBC; at a cut E edge this is already
-    the material of its normal part. H DOFs at faces cut by a conductor take
-    the material of the normal part of the face, and normal-normal
+    (eps_r = inf) if both lie in PEC/SIBC. Measured cut data takes
+    precedence over the endpoints: a cut E edge with a part in normal
+    materials takes the series value over these parts, also between two
+    conductor nodes (a gap thinner than a cell stays open); only E edges
+    without such a part are eliminated. H DOFs at faces cut by a conductor
+    take the material of the normal part of the face, and normal-normal
     interfaces the diagonal effective material (``_diagonal_material``),
     which takes precedence. Only edges without a listed crossing, which the
     conformal diagnostics warn about, keep the endpoint value at a material
@@ -277,6 +289,16 @@ def conformal_materials(grid, region_values):
         fully_conductor = is_conductor[start] & is_conductor[end]
         for name in ("eps_r", "sigma"):
             materials[name][direction] = endpoint_material(name, start, end)
+            # Cut edges with an open part take the series value of their
+            # parts in normal materials. The measured parts win over the
+            # endpoints: an edge between two conductor nodes stays open
+            # across a gap thinner than a cell.
+            dof, _, series, _, _, open_share = _edge_parts(
+                grid, region_values[name], axis, "primal"
+            )
+            is_open = open_share > 0.0
+            assign(materials[name][direction], dof[is_open], series[is_open])
+        fully_conductor[np.unravel_index(dof[is_open], shape, order="F")] = False
 
         # Interior PEC/SIBC electric DOFs are eliminated through ieps = 0.
         materials["eps_r"][direction][fully_conductor] = np.inf
