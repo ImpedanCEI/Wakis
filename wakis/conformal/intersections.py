@@ -17,6 +17,10 @@ sparse data, which is all the physics (``metrics.py``, ``stabilization.py``,
   region, with its share of the face area.
 
 Edges and faces that are not listed lie in the region of their nodes.
+Where solids overlap, the fractions describe the material after
+precedence (later solids overwrite earlier ones), as in the node
+classification; an engine that cannot resolve overlaps must raise an error
+instead.
 Engines that resolve single crossings per edge may also provide them
 (``EdgeIntersections``); the straight-line face split (``split_faces``,
 ``face_polygons``) and the mesh plot use them. This module further holds the
