@@ -91,8 +91,10 @@ class FaceFractions:
     one region.
 
     The fractions of the rows of one face add up to 1; a face that is not
-    listed lies in the region of its corners. On the dual grid only faces
-    between normal materials are listed.
+    listed lies in the region of its corners. Where they differ, a surface
+    only touches the face along its boundary, and the face lies in the
+    region at the centre of the edge piercing it. On the dual grid only
+    faces between normal materials are listed.
 
     Attributes
     ----------

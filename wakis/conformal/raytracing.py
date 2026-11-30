@@ -16,6 +16,14 @@ grid and direction) plus the geometry diagnostics; the faces are split in
 
 The entry point is ``trace_intersections(grid)``, called by
 ``GridFIT3D._build_intersections`` for ``conformal_method="raytracing"``.
+
+Limits: faces are split along one straight line between two cut points, so
+a face pierced by an edge or tip of a solid, or crossed by two separate
+pieces of a surface, gets an approximate area. Dual grid lines are traced
+only where neighbouring nodes lie in different regions: a dual edge that
+passes through a solid with both end nodes outside it is not seen, and not
+reported. ``tests/test_022_conformal_geometry.py`` marks both cases as
+expected failures.
 """
 
 import numpy as np
