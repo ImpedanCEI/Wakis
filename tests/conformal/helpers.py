@@ -246,7 +246,7 @@ def passes_through(start, end, normals, offsets, exact):
     return outside[0] & outside[1] & (exact > 0)
 
 
-def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20):
+def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20, **kwargs):
     """Pillbox on a uniform grid in a PEC background; the curved wall cuts
     through the cells.
 
@@ -279,6 +279,7 @@ def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20):
         bg_material="pec",
         verbose=0,
         **conformal,
+        **kwargs,
     )
 
 
