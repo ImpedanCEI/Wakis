@@ -510,8 +510,8 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
 
             self.tau = (1 / self.ieps.toarray()[mask]) / self.sigma.toarray()[mask]
 
-            # A conductive STL may end up without any active conductive DOF,
-            # e.g. a conformal PEC/SIBC wall whose DOFs are all eliminated.
+            # No active DOF may carry sigma, e.g. when a lossy solid is
+            # smaller than the mesh resolution.
             if self.tau.size and self.dt > self.tau.min():
                 self.dt = self.tau.min()
 
@@ -992,6 +992,12 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         for key in self.stl_solids.keys():
             eps = self.stl_materials[key][0] * eps_0
             sigma = self.stl_materials[key][2]
+
+            # PEC and SIBC walls are conductors in the volumetric assignment:
+            # their DOFs are eliminated, so their conductivity never enters
+            # the field update.
+            if self.region_material_types[self.grid.region_key_to_id[key]] != "normal":
+                continue
 
             if sigma > 0.0:
                 self.use_conductivity = True

@@ -301,6 +301,37 @@ def test_stabilization_options():
             unit_grid(**invalid)
 
 
+@pytest.mark.parametrize("rod_type", ["pec", "normal"])
+def test_wall_conductivity(pillbox_stls, rod_type):
+    """A rod with sigma > 0 in the pillbox. As a PEC wall, its DOFs are
+    eliminated: the conductivity update stays off and the time step keeps
+    its CFL value. As a normal (lossy) material it switches the update on."""
+    grid = GridFIT3D(
+        -1.1 * R,
+        1.1 * R,
+        -1.1 * R,
+        1.1 * R,
+        -L / 2,
+        L / 2,
+        9,
+        9,
+        5,
+        stl_solids=pillbox_stls,
+        stl_materials={"cavity": [1.0, 1.0, 0.0], "rod": [1.0, 1.0, 1e3]},
+        stl_material_types={"cavity": "normal", "rod": rod_type},
+        bg_material_type="pec",
+        geometry_mode="conformal",
+        stl_method="legacy",
+        verbose=0,
+    )
+    solver = SolverFIT3D(grid, bg="pec", use_stl=True, verbose=0)
+    assert solver.use_conductivity == (rod_type == "normal")
+    if rod_type == "pec":
+        h = np.array([np.min(solver.dx), np.min(solver.dy), np.min(solver.dz)])
+        cfl = solver.cfln / (c * np.sqrt(np.sum(1 / h**2)))
+        assert solver.dt == pytest.approx(cfl, rel=1e-6)
+
+
 def test_conductor_background_type():
     """A conformal grid without bg_material_type traces its cuts with a
     normal background, so a PEC solver background is rejected."""
