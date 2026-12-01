@@ -13,10 +13,17 @@ import pyvista as pv
 from scipy.constants import c, epsilon_0
 
 from wakis import GridFIT3D, SolverFIT3D
+from wakis.conformal.intersections import flat_field_index
 
 from .helpers import (
+    ENGINES,
     L,
     R,
+    convex_grid,
+    edges,
+    exact_edge_shares,
+    exact_face_share,
+    faces,
 )
 
 
@@ -84,3 +91,41 @@ def test_wall_conductivity(pillbox_stls, rod_type):
         h = np.array([np.min(solver.dx), np.min(solver.dy), np.min(solver.dz)])
         cfl = solver.cfln / (c * np.sqrt(np.sum(1 / h**2)))
         assert solver.dt == pytest.approx(cfl, rel=1e-6)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_tilted_interface_tensor(tmp_path, engine):
+    """A dielectric half-space (eps_r = 4) bounded by a tilted plane in
+    vacuum. Every electric DOF takes the diagonal of the smoothing tensor,
+    eps_ii = n_i^2 eps_perp + (1 - n_i^2) eps_par, with eps_perp the
+    harmonic mean over its edge, eps_par the arithmetic mean over its dual
+    face (both from their exact shares in the solid) and n the plane
+    normal. The z-edges are parallel to the plane: only eps_par."""
+    grid, _, normals, offsets = convex_grid("tilted_plane", tmp_path, engine)
+    solver = SolverFIT3D(grid, use_stl=True, verbose=0)
+    eps = 1.0 / (solver.ieps.toarray() * epsilon_0)
+    eps_r, normal = 4.0, normals[0] / np.linalg.norm(normals[0])
+    N = solver.N
+    for axis, direction in enumerate("xyz"):
+        index, start, end = edges(grid, "primal", direction)
+        edge_share, _ = exact_edge_shares(start, end, normals, offsets)
+        flat = flat_field_index(grid, "primal", "edge", direction, index) - axis * N
+        f = np.full(N, np.nan)
+        f[flat] = edge_share
+
+        index, corners = faces(grid, "dual", direction)
+        face_share = np.array(
+            [exact_face_share(c, normals, offsets)[0] for c in corners]
+        )
+        flat = flat_field_index(grid, "dual", "face", direction, index)
+        a = np.full(N, np.nan)
+        a[flat[flat >= 0] - axis * N] = face_share[flat >= 0]
+
+        dof = np.isfinite(f) & np.isfinite(a)
+        perp = 1.0 / ((1 - f[dof]) + f[dof] / eps_r)
+        par = (1 - a[dof]) + a[dof] * eps_r
+        expected = normal[axis] ** 2 * perp + (1 - normal[axis] ** 2) * par
+        np.testing.assert_allclose(
+            eps[axis * N : (axis + 1) * N][dof], expected, rtol=1e-5
+        )
+        assert np.any((a[dof] > 0) & (a[dof] < 1))

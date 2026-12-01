@@ -53,7 +53,10 @@ def test_stable_timestep(tmp_path):
 
 def test_area_floor_stabilizes_cut_cells(tmp_path):
     """Tiny cut faces make the exact cut-cell update unstable at the default
-    cfln = 0.5; raising them to the area floor restores stability."""
+    cfln = 0.5; raising them to the area floor restores stability. The
+    edges eliminated with it are exactly the conductor-cut edges whose part
+    in the cavity is shorter than conformal_min_edge_fraction (default: the
+    floor, 0.1), and their electric DOFs are removed (ieps = 0)."""
     stl_file = tmp_path / "cav.stl"
     exact = pec_solver(slanted_box_grid(stl_file))
     floored = pec_solver(
@@ -61,6 +64,23 @@ def test_area_floor_stabilizes_cut_cells(tmp_path):
     )
     assert not exact.compute_stable_timestep(verbose=False)["stable"]
     assert floored.compute_stable_timestep(verbose=False)["stable"]
+
+    # Open share of every primal edge: its cut length over its full length
+    # (zero for the ghost edge after the last node of each axis).
+    grid = floored.grid
+    full = []
+    for axis, nodes in enumerate((grid.x, grid.y, grid.z)):
+        shape = [1, 1, 1]
+        shape[axis] = -1
+        step = np.append(np.diff(nodes), 0.0).reshape(shape)
+        full.append(np.broadcast_to(step, (grid.Nx, grid.Ny, grid.Nz)).ravel("F"))
+    full = np.concatenate(full)
+    share = floored.L.toarray() / np.where(full > 0, full, np.inf)
+    cut = (share > 0) & (share < 1)
+    small = np.flatnonzero(cut & (share < grid.conformal_min_edge_fraction))
+    assert len(small) > 0
+    np.testing.assert_array_equal(np.sort(floored.eliminated_edges), small)
+    assert np.all(floored.ieps.toarray()[small] == 0)
 
 
 def test_stabilization_options():
