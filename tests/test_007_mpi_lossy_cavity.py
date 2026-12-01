@@ -513,57 +513,27 @@ class TestMPILossyCavity:
             ), "Wake potential cumsum MPI failed"
 
     def test_long_impedance(self, plot_comparison):
-        global wake
-        global solver
-        if use_mpi:
-            if solver.rank == 0:
-                tol = dict(rtol=0.1)
-                assert len(wake.Z) == 995, "Impedance samples length mismatch"
-                plot_comparison(
-                    np.abs(wake.Z)[::20], np.abs(self.Z), "Impedance magnitude (MPI)"
-                )
-                assert np.allclose(np.abs(wake.Z)[::20], np.abs(self.Z), **tol), (
-                    "Abs Impedance samples MPI failed"
-                )
-                plot_comparison(
-                    np.real(wake.Z)[::20], np.real(self.Z), "Impedance real part (MPI)"
-                )
-                assert np.allclose(np.real(wake.Z)[::20], np.real(self.Z), **tol), (
-                    "Real Impedance samples MPI failed"
-                )
-                plot_comparison(
-                    np.imag(wake.Z)[::20],
-                    np.imag(self.Z),
-                    "Impedance imaginary part (MPI)",
-                )
-                assert np.allclose(np.imag(wake.Z)[::20], np.imag(self.Z), **tol), (
-                    "Imag Impedance samples MPI failed"
-                )
-                assert np.cumsum(np.abs(wake.Z))[-1] == pytest.approx(
-                    230800.9373039502, 0.1
-                ), "Abs Impedance cumsum MPI failed"
-        else:
-            # print(wake.Z[::20])
-            assert len(wake.Z) == 995, "Impedance samples length mismatch"
-            plot_comparison(np.abs(wake.Z)[::20], np.abs(self.Z), "Impedance magnitude")
-            assert np.allclose(np.abs(wake.Z)[::20], np.abs(self.Z), **self.tol), (
-                "Abs Impedance samples failed"
-            )
-            plot_comparison(
-                np.real(wake.Z)[::20], np.real(self.Z), "Impedance real part"
-            )
-            assert np.allclose(np.real(wake.Z)[::20], np.real(self.Z), **self.tol), (
-                "Real Impedance samples failed"
-            )
-            plot_comparison(
-                np.imag(wake.Z)[::20], np.imag(self.Z), "Impedance imaginary part"
-            )
-            assert np.allclose(np.imag(wake.Z)[::20], np.imag(self.Z), **self.tol), (
-                "Imag Impedance samples failed"
-            )
-            assert np.cumsum(np.abs(wake.Z))[-1] == pytest.approx(
-                230800.9373039502, 0.1
-            ), "Abs Impedance cumsum failed"
+        if use_mpi and solver.rank != 0:
+            return
+
+        assert len(wake.Z) == 995, "Impedance samples length mismatch"
+        plot_comparison(np.abs(wake.Z)[::20], np.abs(self.Z), "Impedance magnitude")
+        assert np.allclose(np.abs(wake.Z)[::20], np.abs(self.Z), **self.tol), (
+            "Abs Impedance samples failed"
+        )
+        plot_comparison(np.real(wake.Z)[::20], np.real(self.Z), "Impedance real part")
+        assert np.allclose(np.real(wake.Z)[::20], np.real(self.Z), **self.tol), (
+            "Real Impedance samples failed"
+        )
+        plot_comparison(
+            np.imag(wake.Z)[::20], np.imag(self.Z), "Impedance imaginary part"
+        )
+        assert np.allclose(np.imag(wake.Z)[::20], np.imag(self.Z), **self.tol), (
+            "Imag Impedance samples failed"
+        )
+        assert np.cumsum(np.abs(wake.Z))[-1] == pytest.approx(230800.9373039502, 0.1), (
+            "Abs Impedance cumsum failed"
+        )
 
     def test_log_file(self, use_gpu):
         # Helper function to compare nested dicts with float tolerance
