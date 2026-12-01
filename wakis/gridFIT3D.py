@@ -17,8 +17,10 @@ from .field import Field
 from .logger import Logger
 from .materials import (
     VALID_MATERIAL_TYPES,
+    inferred_material_type,
     material_colors,
     material_lib,
+    material_values,
 )
 from .plotting import PlotMixinGrid as PlotMixin
 
@@ -70,6 +72,7 @@ class GridFIT3D(PlotMixin):
         stl_tol=1e-3,
         stl_method="legacy",
         geometry_mode="staircase",
+        bg_material=None,
         bg_material_type=None,
         conformal_stabilization=None,
         conformal_stabilization_fraction=None,
@@ -156,9 +159,17 @@ class GridFIT3D(PlotMixin):
             Load grid from an h5 file previously saved with `save_to_h5`.
         verbose : int or bool, optional
             Enable verbose output on the terminal. Use `verbose=2` for more detail.
-        bg_material_type : str, optional
-            Material treatment of region 0, used by the conformal geometry
-            pipeline to classify interfaces. Default is None.
+        bg_material : str or sequence, optional
+            Background material around the STL solids: a key of the material
+            library or [eps_r, mu_r, sigma]. ``SolverFIT3D`` takes it from the
+            grid. Default None (vacuum in the solver, unless its ``bg`` is
+            given).
+        bg_material_type : {"normal", "pec", "sibc"}, optional
+            Material treatment of the background, used by the conformal
+            geometry to classify interfaces. Inferred from ``bg_material``
+            if not given ("pec" for eps_r = inf, else "normal"); "pec"
+            without ``bg_material`` implies a PEC background. SIBC must be
+            requested explicitly. Default None (a normal background).
         conformal_stabilization : {None, "area_floor"}, optional
             Treatment of small cut cells at PEC/SIBC walls in conformal mode,
             which otherwise limit the stable time step. Default is None.
@@ -234,26 +245,30 @@ class GridFIT3D(PlotMixin):
         if self.geometry_mode not in ("staircase", "conformal"):
             raise ValueError("[!] geometry_mode must be 'staircase' or 'conformal'.")
 
-        if bg_material_type is None:
-            self.bg_material_type = None
-
-        else:
-            if not isinstance(
-                bg_material_type,
-                str,
-            ):
+        self.bg_material = None if bg_material is None else material_values(bg_material)
+        if bg_material_type is not None:
+            if not isinstance(bg_material_type, str):
                 raise TypeError("bg_material_type must be None or a string.")
-
-            self.bg_material_type = bg_material_type.lower()
-
-            if self.bg_material_type not in VALID_MATERIAL_TYPES:
+            bg_material_type = bg_material_type.lower()
+            if bg_material_type not in VALID_MATERIAL_TYPES:
                 raise ValueError(
-                    "Unknown background material "
-                    f"type "
-                    f"{self.bg_material_type!r}. "
-                    f"Expected one of "
-                    f"{VALID_MATERIAL_TYPES}."
+                    f"Unknown background material type {bg_material_type!r}. "
+                    f"Expected one of {VALID_MATERIAL_TYPES}."
                 )
+            if self.bg_material is None and bg_material_type == "pec":
+                self.bg_material = material_values("pec")
+        elif self.bg_material is not None:
+            bg_material_type = inferred_material_type(self.bg_material)
+        # The conformal cuts are traced with this type: a PEC type needs a
+        # PEC material (eps_r = inf) and vice versa.
+        if self.bg_material is not None and (bg_material_type == "pec") != bool(
+            np.isinf(self.bg_material[0])
+        ):
+            raise ValueError(
+                f"bg_material_type={bg_material_type!r} does not match "
+                f"bg_material={bg_material!r}: a PEC background needs both."
+            )
+        self.bg_material_type = bg_material_type
 
         (
             self.conformal_stabilization,
@@ -363,6 +378,8 @@ class GridFIT3D(PlotMixin):
         self.stl_scale = stl_scale
         self.stl_colors = stl_colors
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.bg_material is not None:
+            self.update_logger(["bg_material"])
         if self.geometry_mode == "conformal":
             self.update_logger(
                 [
@@ -601,6 +618,7 @@ class GridFIT3D(PlotMixin):
                 stl_tol=self.stl_tol,
                 geometry_mode=self.geometry_mode,
                 stl_method=self.stl_method,
+                bg_material=self.bg_material,
                 bg_material_type=self.bg_material_type,
                 conformal_stabilization=self.conformal_stabilization,
                 conformal_stabilization_fraction=self.conformal_area_floor,
@@ -656,20 +674,8 @@ class GridFIT3D(PlotMixin):
             if key in material_types:
                 continue
 
-            material = self.stl_materials[key]
-
             # Preserve existing PEC definitions.
-            if isinstance(material, str):
-                if material.lower() == "pec":
-                    material_types[key] = "pec"
-                else:
-                    material_types[key] = "normal"
-
-            elif np.isinf(material[0]):
-                material_types[key] = "pec"
-
-            else:
-                material_types[key] = "normal"
+            material_types[key] = inferred_material_type(self.stl_materials[key])
 
         # Validate final material types.
         for key, material_type in material_types.items():
@@ -1300,6 +1306,8 @@ class GridFIT3D(PlotMixin):
             hf.attrs["conformal_method"] = self.conformal_method
             if self.bg_material_type is not None:
                 hf.attrs["bg_material_type"] = self.bg_material_type
+            if self.bg_material is not None:
+                hf.attrs["bg_material"] = self.bg_material
 
             # Preserve STL ordering explicitly because it defines region
             # priority in overlapping solids.
@@ -1427,6 +1435,8 @@ class GridFIT3D(PlotMixin):
 
             if "bg_material_type" in hf.attrs:
                 self.bg_material_type = str(hf.attrs["bg_material_type"])
+            if "bg_material" in hf.attrs:
+                self.bg_material = [float(v) for v in hf.attrs["bg_material"]]
 
             # Grids saved before the backends were selectable used ray tracing.
             self.conformal_method = check_conformal_method(
@@ -1626,6 +1636,8 @@ class GridFIT3D(PlotMixin):
         self.update_logger(["Nx", "Ny", "Nz", "dx", "dy", "dz"])
         self.update_logger(["xmin", "xmax", "ymin", "ymax", "zmin", "zmax"])
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.bg_material is not None:
+            self.update_logger(["bg_material"])
         if self.stl_rotate != [0.0, 0.0, 0.0]:
             self.update_logger(["stl_rotate"])
         if self.stl_translate != [0.0, 0.0, 0.0]:

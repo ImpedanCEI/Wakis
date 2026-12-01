@@ -247,7 +247,8 @@ def passes_through(start, end, normals, offsets, exact):
 
 
 def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20):
-    """Pillbox on a uniform grid; the curved wall cuts through the cells.
+    """Pillbox on a uniform grid in a PEC background; the curved wall cuts
+    through the cells.
 
     With ``rod=True`` a dielectric rod is added inside the vacuum, so the
     grid also has curved dielectric/vacuum interfaces.
@@ -259,7 +260,6 @@ def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20):
     if geometry_mode == "conformal":
         conformal = dict(
             stl_material_types={key: "normal" for key in solids},
-            bg_material_type="pec",
             conformal_stabilization="area_floor",
         )
     return GridFIT3D(
@@ -276,6 +276,7 @@ def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20):
         stl_materials={key: materials[key] for key in solids},
         stl_method="legacy",
         geometry_mode=geometry_mode,
+        bg_material="pec",
         verbose=0,
         **conformal,
     )
@@ -298,7 +299,7 @@ def slanted_box_grid(stl_file, **kwargs):
         stl_solids={"cav": str(stl_file)},
         stl_materials={"cav": "vacuum"},
         stl_material_types={"cav": "normal"},
-        bg_material_type="pec",
+        bg_material="pec",
         geometry_mode="conformal",
         stl_method="legacy",
         verbose=0,
@@ -308,5 +309,5 @@ def slanted_box_grid(stl_file, **kwargs):
 
 def pec_solver(grid):
     return SolverFIT3D(
-        grid, bg="pec", use_stl=True, bc_low=["pec"] * 3, bc_high=["pec"] * 3, verbose=0
+        grid, use_stl=True, bc_low=["pec"] * 3, bc_high=["pec"] * 3, verbose=0
     )

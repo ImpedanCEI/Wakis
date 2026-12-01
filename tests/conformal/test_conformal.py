@@ -20,34 +20,48 @@ from .helpers import (
 
 
 @pytest.mark.parametrize(
-    "declared, bg, valid",
+    "grid_background, solver_bg, expected",
     [
-        ("pec", "pec", True),
-        ("pec", [np.inf, 1.0, 0.0], True),
-        ("normal", "vacuum", True),
-        ("pec", "vacuum", False),
-        ("normal", "pec", False),
-        ("normal", "unknown_material", False),
-        (None, "vacuum", True),
-        (None, "pec", False),
+        # Background set on the grid only: the solver takes it, the type is
+        # inferred (PEC for eps_r = inf).
+        (dict(bg_material="pec"), None, ("pec", np.inf)),
+        (dict(bg_material=[2.0, 1.0, 0.0]), None, ("normal", 2.0)),
+        (dict(bg_material_type="pec"), None, ("pec", np.inf)),
+        (dict(), None, ("normal", 1.0)),
+        # Given twice: allowed only if it agrees.
+        (dict(bg_material="pec"), "pec", ("pec", np.inf)),
+        (dict(bg_material="pec"), "vacuum", None),
+        # Solver only: must match the type the conformal cuts were traced with.
+        (dict(), "vacuum", ("normal", 1.0)),
+        (dict(), "pec", None),
+        (dict(bg_material_type="normal"), "pec", None),
+        # Type and material contradict each other.
+        (dict(bg_material="vacuum", bg_material_type="pec"), None, None),
+        (dict(bg_material="unknown_material"), None, None),
     ],
 )
-def test_background_matches_grid(declared, bg, valid):
-    """The solver background must match the background type the grid
-    declared: a PEC type needs a PEC material (eps_r = inf) and vice
-    versa. A conformal grid without bg_material_type traced its cuts with a
-    normal background, so a PEC solver background is rejected."""
-    grid = GridFIT3D(
-        0, 1, 0, 1, 0, 1, 3, 3, 3,
-        geometry_mode="conformal",
-        bg_material_type=declared,
-        verbose=0,
-    )  # fmt: skip
-    if valid:
-        SolverFIT3D(grid, bg=bg, verbose=0)
-    else:
+def test_background(grid_background, solver_bg, expected):
+    """The background is set once, on the grid (bg_material, with its type
+    inferred or given by bg_material_type), and the solver takes it from
+    there. A background also given to the solver must agree with the grid;
+    otherwise grid or solver raise."""
+
+    def build():
+        grid = GridFIT3D(
+            0, 1, 0, 1, 0, 1, 3, 3, 3,
+            geometry_mode="conformal",
+            verbose=0,
+            **grid_background,
+        )  # fmt: skip
+        return grid, SolverFIT3D(grid, bg=solver_bg, verbose=0)
+
+    if expected is None:
         with pytest.raises(ValueError):
-            SolverFIT3D(grid, bg=bg, verbose=0)
+            build()
+        return
+    grid, solver = build()
+    assert (grid.bg_material_type or "normal") == expected[0]
+    assert solver.background[0] == expected[1]
 
 
 def test_conformal_grid_h5_roundtrip(pillbox_stls, tmp_path):

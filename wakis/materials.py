@@ -59,3 +59,29 @@ material_colors = {
     'other' : 'cyan',
 }
 # fmt: on
+
+
+def material_values(material):
+    """
+    Relative permittivity, relative permeability and conductivity
+    [eps_r, mu_r, sigma] of a material: a key of ``material_lib`` or a
+    sequence [eps_r, mu_r] or [eps_r, mu_r, sigma] (sigma 0 if missing).
+    """
+    if isinstance(material, str):
+        if material.lower() not in material_lib:
+            raise ValueError(f"Unknown material {material!r}.")
+        material = material_lib[material.lower()]
+    values = [float(value) for value in material]
+    if len(values) not in (2, 3):
+        raise ValueError(
+            f"A material needs [eps_r, mu_r] or [eps_r, mu_r, sigma], got {material!r}."
+        )
+    return values + [0.0] * (3 - len(values))
+
+
+def inferred_material_type(material):
+    """
+    Material type a material implies: "pec" for eps_r = inf, else
+    "normal". SIBC is never implied and must be requested explicitly.
+    """
+    return "pec" if np.isinf(material_values(material)[0]) else "normal"

@@ -87,7 +87,6 @@ def _mode_errors(stls, tmp_dir, geometry_mode, rod=False, n_cells=20, use_gpu=Fa
         bc_low=["pec"] * 3,
         bc_high=["pec"] * 3,
         use_stl=True,
-        bg="pec",
         dtype=np.float64,
         use_gpu=use_gpu,
         verbose=0,
