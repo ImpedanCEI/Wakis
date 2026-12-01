@@ -44,7 +44,7 @@ def test_cut_metrics_tilted_wall(tmp_path, engine):
         **ENGINES[engine],
     )
     solver = SolverFIT3D(grid, use_stl=True, verbose=0)
-    L, A = solver.L.toarray(), 1.0 / solver.iA.toarray()
+    L, iA = solver.L.toarray(), solver.iA.toarray()
     for direction in "xyz":
         index, start, end = edges(grid, "primal", direction)
         inside, _ = exact_edge_shares(start, end, normals, offsets)
@@ -60,5 +60,7 @@ def test_cut_metrics_tilted_wall(tmp_path, engine):
         cut = (inside > 0) & (inside < 1)
         expected = np.where(cut, (1 - inside) * full, full)
         flat = flat_field_index(grid, "primal", "face", direction, index)
-        np.testing.assert_allclose(A[flat], expected, rtol=0, atol=1e-6 * full.max())
+        np.testing.assert_allclose(
+            1.0 / iA[flat], expected, rtol=0, atol=1e-6 * full.max()
+        )
         assert np.any(cut)
