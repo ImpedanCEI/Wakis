@@ -60,7 +60,6 @@ class GridFIT3D(PlotMixin):
         stl_translate=[0.0, 0.0, 0.0],
         stl_scale=1.0,
         stl_colors=None,
-        stl_tol=1e-3,
         stl_method="auto",
         load_from_h5=None,
         verbose=2,
@@ -116,8 +115,6 @@ class GridFIT3D(PlotMixin):
             If dict, must contain the same keys as stl_solids.
         stl_colors : str, list, dict, or None, optional
             Color(s) for STL solids. If None, assigned automatically.
-        stl_tol : float, optional
-            Retained for compatibility. Default is 1e-3.
         stl_method : str, optional
             "auto" (default) uses "voxelize_rectilinear" on uniform grids
             and "legacy" (signed distance) on nonuniform grids. Both sample
@@ -303,7 +300,6 @@ class GridFIT3D(PlotMixin):
         # STL import and mask generation
         if verbose:
             print("Importing STL solids...")
-        self.stl_tol = stl_tol
         self.stl_method = stl_method
         self.primal_masks = {}
         self.dual_masks = {}
@@ -469,7 +465,6 @@ class GridFIT3D(PlotMixin):
                 stl_translate=self.stl_translate,
                 stl_colors=self.stl_colors,
                 verbose=self.verbose,
-                stl_tol=self.stl_tol,
                 stl_method=self.stl_method,
             )
         return _grid
