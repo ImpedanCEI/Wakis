@@ -7,23 +7,24 @@
 Shared cut data of the conformal geometry.
 
 A conformal engine (``raytracing.py``) intersects the STL solids with the
-primal and dual grid. Every engine describes the result with the same
-sparse data, which is all the physics (``metrics.py``, ``stabilization.py``,
-``materials.py``) reads:
+primal and dual grid. The result is described by sparse cut data, which is
+all the physics (``metrics.py``, ``stabilization.py``, ``materials.py``)
+reads:
 
 - ``EdgeFractions``: per grid and direction, one row per part of a cut edge
-  in one region, with its share of the edge length;
+  in one region, with its share of the edge length (from the engine);
 - ``FaceFractions``: per grid, one row per part of a cut face in one
-  region, with its share of the face area.
+  region, with its share of the face area (from the face split below).
 
 Edges and faces that are not listed lie in the region of their nodes.
 Where solids overlap, the fractions describe the material after
 precedence (later solids overwrite earlier ones), as in the node
 classification; an engine that cannot resolve overlaps must raise an error
 instead.
-Engines that resolve single crossings per edge may also provide them
-(``EdgeIntersections``); the straight-line face split (``split_faces``,
-``face_polygons``) and the mesh plot use them. This module further holds the
+The engine also provides the represented crossing of every cut edge
+(``EdgeIntersections``); the grid splits the cut faces along the straight
+line between these crossings (``split_faces``, ``face_polygons``), and the
+mesh plot draws them. This module further holds the
 geometry diagnostics (``edge_diagnostic_masks``, ``warn_diagnostics``) and
 the mapping of geometry arrays to field DOFs
 (``geometry_array_to_field_component``).

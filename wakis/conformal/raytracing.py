@@ -10,8 +10,9 @@ Every primal grid line, and every dual grid line holding an edge between two
 normal materials, is intersected exactly with the STL triangles (VTK
 ``IntersectWithLine``). Per edge, the crossings are grouped, checked against
 the node classification and reduced to one represented crossing. The result
-is the shared cut data of ``intersections.py`` (``EdgeIntersections`` per
-grid and direction) plus the geometry diagnostics; the faces are split in
+is the cut data of ``intersections.py`` (``EdgeFractions`` and
+``EdgeIntersections`` per grid and direction) plus the geometry
+diagnostics; the faces are split along the crossings in
 ``intersections.py``.
 
 The entry point is ``trace_intersections(grid)``, called by
@@ -594,8 +595,6 @@ def trace_intersections(grid):
     -------
     edge_fractions : dict
         ``EdgeFractions`` per grid type and direction.
-    face_fractions : None
-        Ray tracing leaves the face split to ``intersections.split_faces``.
     edge_intersections : dict
         The represented crossings (``EdgeIntersections``) per grid type and
         direction, for the face split and the mesh plot.
@@ -617,4 +616,4 @@ def trace_intersections(grid):
             ) = _trace_edges(
                 grid, grid_type, direction, surfaces, facet_planes, alpha_tolerance
             )
-    return edge_fractions, None, edge_intersections, diagnostics
+    return edge_fractions, edge_intersections, diagnostics

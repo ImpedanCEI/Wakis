@@ -82,7 +82,6 @@ class GridFIT3D(PlotMixin):
         conformal_stabilization_fraction=None,
         conformal_min_edge_fraction=None,
         conformal_method="raytracing",
-        conformal_area_method="straight_line",
         load_from_h5=None,
         verbose=2,
         stl_material_types=None,
@@ -190,12 +189,6 @@ class GridFIT3D(PlotMixin):
             Backend computing the STL intersections in conformal mode.
             ``"raytracing"`` intersects the grid lines exactly with the STL
             triangles. Default is ``"raytracing"``.
-        conformal_area_method : {"straight_line", "backend"}, optional
-            Experimental, for comparing backends. ``"straight_line"`` splits
-            every cut face along the straight line between the cut points of
-            its edges, the same for every backend (default). ``"backend"``
-            uses the area fractions of the backend; ``"raytracing"`` provides
-            none.
 
         Attributes
         ----------
@@ -275,12 +268,6 @@ class GridFIT3D(PlotMixin):
             conformal_min_edge_fraction,
         )
         self._set_conformal_method(conformal_method)
-        if conformal_area_method not in ("straight_line", "backend"):
-            raise ValueError(
-                "conformal_area_method must be 'straight_line' or 'backend', got "
-                f"{conformal_area_method!r}."
-            )
-        self.conformal_area_method = conformal_area_method
 
         # Sparse cut data from the conformal backend (see
         # conformal/intersections.py): the edge and face fractions the
@@ -386,7 +373,6 @@ class GridFIT3D(PlotMixin):
                     "stl_material_types",
                     "bg_material_type",
                     "conformal_method",
-                    "conformal_area_method",
                     "conformal_stabilization",
                     "conformal_area_floor",
                     "conformal_min_edge_fraction",
@@ -623,7 +609,6 @@ class GridFIT3D(PlotMixin):
                 conformal_stabilization_fraction=self.conformal_area_floor,
                 conformal_min_edge_fraction=self.conformal_min_edge_fraction,
                 conformal_method=self.conformal_method,
-                conformal_area_method=self.conformal_area_method,
             )
         return _grid
 
@@ -1036,27 +1021,19 @@ class GridFIT3D(PlotMixin):
             self.region_ids[grid_type] = region_ids
 
     def _build_intersections(self):
-        """Classify the nodes and run the selected conformal backend."""
+        """Classify the nodes, run the selected conformal backend and split
+        the cut faces along its crossings."""
         self._build_region_ids()
         backend = CONFORMAL_BACKENDS[self.conformal_method]
         (
             self.edge_fractions,
-            backend_faces,
             self.edge_intersections,
             self.conformal_diagnostics,
         ) = backend(self)
-        if self.conformal_area_method == "straight_line":
-            self.face_fractions = {
-                grid_type: split_faces(self, grid_type, edges)
-                for grid_type, edges in self.edge_intersections.items()
-            }
-        elif backend_faces is None:
-            raise ValueError(
-                f"conformal_method={self.conformal_method!r} provides no area "
-                "fractions; use conformal_area_method='straight_line'."
-            )
-        else:
-            self.face_fractions = backend_faces
+        self.face_fractions = {
+            grid_type: split_faces(self, grid_type, edges)
+            for grid_type, edges in self.edge_intersections.items()
+        }
         warn_diagnostics(self.conformal_diagnostics)
 
     def _flat_field_index(self, grid_type, kind, direction, index):
@@ -1489,7 +1466,6 @@ class GridFIT3D(PlotMixin):
             hf.attrs["conformal_area_floor"] = self.conformal_area_floor
             hf.attrs["conformal_min_edge_fraction"] = self.conformal_min_edge_fraction
             hf.attrs["conformal_method"] = self.conformal_method
-            hf.attrs["conformal_area_method"] = self.conformal_area_method
             if self.bg_material_type is not None:
                 hf.attrs["bg_material_type"] = self.bg_material_type
 
@@ -1619,9 +1595,6 @@ class GridFIT3D(PlotMixin):
             # Grids saved before the backends were selectable used ray tracing.
             self._set_conformal_method(
                 str(hf.attrs.get("conformal_method", "raytracing"))
-            )
-            self.conformal_area_method = str(
-                hf.attrs.get("conformal_area_method", "straight_line")
             )
 
             # ----------------------------------------------------------

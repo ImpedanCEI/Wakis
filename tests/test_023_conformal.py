@@ -241,13 +241,6 @@ def _field_growth(solver, dt, n_steps=3000):
     return np.linalg.norm(solver.E.toarray()) / norm0
 
 
-def test_area_method_requires_backend_faces(tmp_path):
-    """The ray-tracing backend leaves the face split to the shared
-    straight-line method, so asking for its own area fractions fails."""
-    with pytest.raises(ValueError, match="provides no area fractions"):
-        _slanted_box_grid(tmp_path / "cav.stl", conformal_area_method="backend")
-
-
 def test_stable_timestep(tmp_path):
     """compute_stable_timestep() gives the exact leapfrog limit.
 
@@ -303,7 +296,6 @@ def test_stabilization_options():
         dict(conformal_stabilization="area_floor", conformal_stabilization_fraction=0),
         dict(conformal_stabilization="area_floor", conformal_min_edge_fraction=0.5),
         dict(conformal_method="unknown"),
-        dict(conformal_area_method="unknown"),
     ):
         with pytest.raises(ValueError):
             unit_grid(**invalid)
