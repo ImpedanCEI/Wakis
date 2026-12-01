@@ -132,8 +132,11 @@ def _mesh_slice_data(solver, grid_type, normal, index, quantity, surfaces):
     ca, cb = coords[ia], coords[ib]
 
     def plane(values, plane_index=index):
-        # 2D (a, b) slice of a 3D array at the plane.
-        return np.take(np.asarray(values), plane_index, axis=axis)
+        # 2D (a, b) slice of a 3D array at the plane. A GPU solver keeps its
+        # material fields on the GPU (CuPy), which refuses an implicit
+        # conversion to NumPy: copy them to the host first.
+        values = values.get() if hasattr(values, "get") else np.asarray(values)
+        return np.take(values, plane_index, axis=axis)
 
     def runs(mask, c_along, c_across):
         # One segment per run of consecutive True edges along axis 0 of
