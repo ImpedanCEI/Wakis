@@ -458,7 +458,6 @@ def test_plot_mesh_materials_diagnostics(tmp_path):
         )
     messages = [str(warning.message) for warning in record]
     assert any("Conformal geometry diagnostics" in m for m in messages)
-    assert any("'box' is not a closed surface" in m for m in messages)
     solver = SolverFIT3D(grid, use_stl=True, bg="pec", verbose=0)
 
     for grid_type, normal, index, expected in (

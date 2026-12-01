@@ -4,13 +4,11 @@
 # ########################################### #
 
 import time
-import warnings
 
 import h5py
 import numpy as np
 import pyvista as pv
 from scipy.optimize import least_squares
-from vtkmodules.vtkFiltersModeling import vtkSelectEnclosedPoints
 
 from .conformal.intersections import split_faces, warn_diagnostics
 from .conformal.raytracing import trace_intersections
@@ -819,18 +817,6 @@ class GridFIT3D(PlotMixin):
             if self.verbose:
                 print(f" * Marking cells inside STL solid '{key}'...")
 
-            # Inside/outside is only defined for a closed surface (no boundary
-            # or non-manifold edges); classify anyway, but tell the user.
-            closed = bool(vtkSelectEnclosedPoints.IsSurfaceClosed(surf))
-            if not closed:
-                warnings.warn(
-                    f"STL solid '{key}' is not a closed surface; grid points are "
-                    "classified without the closed-surface check. Repair the STL "
-                    "if the material masks look wrong.",
-                    UserWarning,
-                    stacklevel=3,
-                )
-
             # mark cells in stl [True == in stl, False == out stl]
             if method.lower() == "voxelize_rectilinear":
                 # Perform solid voxelization and extract detected voxels mask
@@ -842,12 +828,21 @@ class GridFIT3D(PlotMixin):
                 )
 
             elif method.lower() == "legacy":
-                classified_grid = reference_volume.select_interior_points(
-                    surf,
-                    method="cell_locator",
-                    locator_tolerance=stl_tolerance,
-                    check_surface=closed,
-                )
+                try:
+                    classified_grid = reference_volume.select_interior_points(
+                        surf, method="cell_locator", locator_tolerance=stl_tolerance
+                    )
+                except RuntimeError:
+                    classified_grid = reference_volume.select_interior_points(
+                        surf,
+                        method="cell_locator",
+                        locator_tolerance=stl_tolerance,
+                        check_surface=False,
+                    )
+                    if self.verbose > 1:
+                        print(
+                            f"[!] Warning: stl solid {key} may have issues with closed surfaces. Consider checking the STL file."
+                        )
                 mask = np.asarray(
                     classified_grid.point_data["selected_points"]
                 ).reshape(reference_volume.dimensions, order="F")
