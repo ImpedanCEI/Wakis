@@ -69,7 +69,9 @@ Note that the number of cells will heavily affect the simulation time (in partic
 
 Choose a **meshing method**:
 
-- `"legacy"` (default): supports uniform and nonuniform grids; uses PyVista's `select_interior_points`.
+- `"legacy"` (default) uses PyVista's signed-distance classifier on uniform or
+  nonuniform grids. Use closed STL surfaces with outward-facing triangle
+  winding. Samples exactly on the surface are included.
 - `"voxelize_rectilinear"`: requires a uniform grid.
 - `"implicit_distance"` and `"interior_points"` have been removed and raise
   `NotImplementedError` with a migration message.

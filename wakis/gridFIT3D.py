@@ -117,14 +117,14 @@ class GridFIT3D(PlotMixin):
         stl_colors : str, list, dict, or None, optional
             Color(s) for STL solids. If None, assigned automatically.
         stl_tol : float, optional
-            Tolerance factor for STL import, used in grid.select_enclosed_points.
-            Default is 1e-3.
+            Retained for compatibility. Default is 1e-3.
         stl_method : str, optional
             Electric material classification: "legacy" (default) or
             "voxelize_rectilinear". Both sample nodes and interval midpoints
             and store packed Fields in primal_masks and dual_masks. Voxelization
             requires uniform axes; legacy also supports nonuniform axes.
-            Scalar cell masks are not generated.
+            Legacy uses signed distance and includes surface samples.
+            Use closed STL surfaces with outward-facing triangle winding.
         load_from_h5 : str, optional
             Load grid from an h5 file previously saved with `save_to_h5`.
         verbose : int or bool, optional
@@ -555,7 +555,7 @@ class GridFIT3D(PlotMixin):
         """Classify primal and dual locations on a shared node/midpoint grid.
 
         Voxelization uses a uniform half-spacing ImageData reference volume.
-        Legacy uses select_interior_points on an interleaved rectilinear grid,
+        Signed distance uses an interleaved rectilinear grid,
         including nonuniform axes. Both store boolean Fields in primal_masks and dual_masks.
         """
         if method.lower() in ("interior_points", "implicit_distance"):
@@ -565,10 +565,6 @@ class GridFIT3D(PlotMixin):
             )
         if method.lower() not in ("legacy", "voxelize_rectilinear"):
             raise ValueError("stl_method must be 'legacy' or 'voxelize_rectilinear'.")
-        # Obtain masks with grid cells inside each stl solid
-        stl_tolerance = (
-            np.min([np.min(self.dx), np.min(self.dy), np.min(self.dz)]) * self.stl_tol
-        )
         progress_bar = False
         if self.verbose > 1:
             progress_bar = True
@@ -615,15 +611,16 @@ class GridFIT3D(PlotMixin):
                 )
 
             elif method.lower() == "legacy":
+                # VTK's cell locator can classify points differently after
+                # unrelated allocations because its random pool is incomplete.
                 try:
                     classified_grid = reference_volume.select_interior_points(
-                        surf, method="cell_locator", locator_tolerance=stl_tolerance
+                        surf, method="signed_distance"
                     )
                 except RuntimeError:
                     classified_grid = reference_volume.select_interior_points(
                         surf,
-                        method="cell_locator",
-                        locator_tolerance=stl_tolerance,
+                        method="signed_distance",
                         check_surface=False,
                     )
                     if self.verbose > 1:
