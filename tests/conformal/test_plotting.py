@@ -23,11 +23,14 @@ from .helpers import (
 
 @pytest.mark.parametrize("geometry_mode", ["conformal", "staircase"])
 @pytest.mark.parametrize("grid_type, quantity", [("primal", "eps"), ("dual", "sigma")])
-def test_plot_mesh_materials(pillbox_stls, geometry_mode, grid_type, quantity):
+def test_plot_mesh_materials(
+    pillbox_stls, flag_offscreen, geometry_mode, grid_type, quantity
+):
     """Smoke test of the mesh/material plane view: every normal direction,
     and the interactive widgets switching normal, plane index (the last
     plane lies entirely in PEC) and material, which also switches between
-    the primal and the dual grid."""
+    the primal and the dual grid. With --interactive, the interactive view
+    is also shown on screen to try the widgets by hand."""
     from matplotlib.figure import Figure
 
     grid = pillbox_grid(pillbox_stls, geometry_mode, rod=True, n_cells=8)
@@ -50,6 +53,12 @@ def test_plot_mesh_materials(pillbox_stls, geometry_mode, grid_type, quantity):
     for material in (0, 2, 1):  # mu (primal), sigma and eps (dual)
         material_buttons.set_active(material)
         slider.set_val(slider.valmin)
+
+    if not flag_offscreen:
+        import matplotlib.pyplot as plt
+
+        solver.plot_mesh_materials(grid_type=grid_type, interactive=True)
+        plt.show()
 
 
 def test_plot_mesh_materials_diagnostics(tmp_path):

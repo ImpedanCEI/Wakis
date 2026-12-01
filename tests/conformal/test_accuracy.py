@@ -56,20 +56,20 @@ def _f_tm01p(p, rod=False):
     return brentq(mismatch, f_low, f_empty)
 
 
-_mode_error_cache = {}
+_mode_cache = {}
 
 
-def _mode_errors(stls, tmp_dir, geometry_mode, rod=False, n_cells=20):
+def _mode_errors(stls, tmp_dir, geometry_mode, rod=False, n_cells=20, use_gpu=False):
     """Relative errors of the simulated TM010 and TM011 frequencies against
-    the analytic ones.
+    the analytic ones, and both frequency pairs (simulated, analytic).
 
     The frequencies are the peaks of the longitudinal impedance of an
     on-axis beam. PEC walls make the modes undamped, so the truncated wake
     gives symmetric peaks centred on the mode frequencies.
     """
-    key = (geometry_mode, rod, n_cells)
-    if key in _mode_error_cache:
-        return _mode_error_cache[key]
+    key = (geometry_mode, rod, n_cells, use_gpu)
+    if key in _mode_cache:
+        return _mode_cache[key]
 
     grid = pillbox_grid(stls, geometry_mode, rod, n_cells)
     wake = WakeSolver(
@@ -89,33 +89,37 @@ def _mode_errors(stls, tmp_dir, geometry_mode, rod=False, n_cells=20):
         use_stl=True,
         bg="pec",
         dtype=np.float64,
+        use_gpu=use_gpu,
         verbose=0,
     )
     solver.wakesolve(wakelength=10.0, plot=False)
     wake.calc_long_Z(samples=20001, fmax=2.5e9)
 
     f, Z = np.asarray(wake.f), np.abs(wake.Z)
-    errors = []
+    f_exact = np.array([_f_tm01p(p, rod) for p in (0, 1)])
+    f_sim = np.empty(2)
     for p in (0, 1):
-        f_exact = _f_tm01p(p, rod)
-        window = np.abs(f - f_exact) < 0.05 * f_exact
-        errors.append(f[window][np.argmax(Z[window])] / f_exact - 1)
+        window = np.abs(f - f_exact[p]) < 0.05 * f_exact[p]
+        f_sim[p] = f[window][np.argmax(Z[window])]
 
-    _mode_error_cache[key] = errors
-    return errors
+    _mode_cache[key] = (f_sim / f_exact - 1, f_sim, f_exact)
+    return _mode_cache[key]
 
 
-def test_pillbox_frequency(pillbox_stls, tmp_path):
+def test_pillbox_frequency(pillbox_stls, tmp_path, use_gpu, plot_comparison):
     """TM010 of the empty PEC pillbox.
 
     With R spanning only about 9.5 cells, the conformal error is about
     0.25 %; the staircase error is about 3.9 %.
     """
-    tm010, _ = _mode_errors(pillbox_stls, tmp_path, "conformal")
-    assert abs(tm010) < 5e-3
+    errors, f_sim, f_exact = _mode_errors(
+        pillbox_stls, tmp_path, "conformal", use_gpu=use_gpu
+    )
+    plot_comparison(f_sim, f_exact, "TM010, TM011 frequency [Hz]")
+    assert abs(errors[0]) < 5e-3
 
 
-def test_dielectric_rod_frequency(pillbox_stls, tmp_path):
+def test_dielectric_rod_frequency(pillbox_stls, tmp_path, use_gpu, plot_comparison):
     """TM010 and TM011 of the pillbox with a coaxial dielectric rod.
 
     Checks the conformal materials at a curved dielectric/vacuum interface.
@@ -125,24 +129,35 @@ def test_dielectric_rod_frequency(pillbox_stls, tmp_path):
     0.71 %; 0.93 % when those edges kept staircase materials; 2.7 % with
     the staircase geometry).
     """
-    tm010, tm011 = _mode_errors(pillbox_stls, tmp_path, "conformal", rod=True)
-    assert abs(tm010) < 5e-3
-    assert abs(tm011) < 8e-3
+    errors, f_sim, f_exact = _mode_errors(
+        pillbox_stls, tmp_path, "conformal", rod=True, use_gpu=use_gpu
+    )
+    plot_comparison(f_sim, f_exact, "TM010, TM011 frequency with rod [Hz]")
+    assert abs(errors[0]) < 5e-3
+    assert abs(errors[1]) < 8e-3
 
 
-def test_conformal_beats_staircase(pillbox_stls, tmp_path):
+def test_conformal_beats_staircase(pillbox_stls, tmp_path, use_gpu, plot_comparison):
     """On the same coarse mesh, conformal cuts reduce the TM010 error at
     least threefold compared with the staircase geometry
     (measured: about sixteenfold)."""
-    conformal, _ = _mode_errors(pillbox_stls, tmp_path, "conformal")
-    staircase, _ = _mode_errors(pillbox_stls, tmp_path, "staircase")
-    assert abs(conformal) < 0.3 * abs(staircase)
+    conformal, f_conformal, f_exact = _mode_errors(
+        pillbox_stls, tmp_path, "conformal", use_gpu=use_gpu
+    )
+    staircase, f_staircase, _ = _mode_errors(
+        pillbox_stls, tmp_path, "staircase", use_gpu=use_gpu
+    )
+    plot_comparison(f_staircase, f_exact, "staircase TM010, TM011 frequency [Hz]")
+    assert abs(conformal[0]) < 0.3 * abs(staircase[0])
 
 
 @pytest.mark.slow
-def test_pillbox_convergence(pillbox_stls, tmp_path):
+def test_pillbox_convergence(pillbox_stls, tmp_path, use_gpu, plot_comparison):
     """Halving the cell size reduces the conformal TM010 error with an order
     above 1.5 (measured: about 2.2, second-order accurate boundary)."""
-    coarse, _ = _mode_errors(pillbox_stls, tmp_path, "conformal", n_cells=20)
-    fine, _ = _mode_errors(pillbox_stls, tmp_path, "conformal", n_cells=40)
-    assert np.log2(abs(coarse) / abs(fine)) > 1.5
+    coarse, _, _ = _mode_errors(pillbox_stls, tmp_path, "conformal", use_gpu=use_gpu)
+    fine, f_fine, f_exact = _mode_errors(
+        pillbox_stls, tmp_path, "conformal", n_cells=40, use_gpu=use_gpu
+    )
+    plot_comparison(f_fine, f_exact, "TM010, TM011 frequency, twice finer [Hz]")
+    assert np.log2(abs(coarse[0]) / abs(fine[0])) > 1.5
