@@ -198,30 +198,6 @@ Thanks to a fully exposed python API, all (relevant) class attributes can be che
 When running on `ipython` all attributes and functions() can be viewed by typing the name of the class instance + `.` and then pressing `TAB`. Similarly, when writing code on a IDE (e.g., Visual Studio), a list with all the attributes and functions will be shown when typing e.g., `solver.`.
 ```
 
-#### Conformal geometry
-
-By default, every cell is assigned to one material (`geometry_mode="staircase"`), so curved and slanted walls become steps. With `geometry_mode="conformal"`, the STL surfaces are intersected exactly with the grid, and the solver uses the cut edge lengths, face areas and effective materials (see the [physics guide](physicsguide.md) for the method):
-
-```python
-grid = GridFIT3D(xmin, xmax, ymin, ymax, zmin, zmax,
-                Nx, Ny, Nz,
-                stl_solids=stl_solids,
-                stl_materials=stl_materials,
-                geometry_mode='conformal',
-                stl_material_types={'cavity': 'normal'},  # 'normal' or 'pec'
-                bg_material_type='pec',  # type of the solver background `bg`
-                conformal_stabilization='area_floor',
-                )
-```
-
-- `stl_material_types` tells the grid which solids are PEC walls; solids with the `'pec'` material are detected automatically. `bg_material_type` must match the `bg` passed to `SolverFIT3D`; if it is omitted, the grid treats the background as a normal material, so set it to `'pec'` for a PEC background.
-- Very small cut cells at PEC walls lower the stable timestep. `conformal_stabilization='area_floor'` limits this and is recommended whenever PEC walls cut through the cells.
-- Layers thinner than a cell enter the cut edge lengths and the averaged materials along the edges, but the face areas use at most one interface per edge. Such structures and inconsistent STL crossings (e.g. open surfaces) are reported in a warning; `solver.plot_mesh_materials()` shows where they are.
-- `conformal_method` selects how the intersections are computed; the default `'raytracing'` intersects the grid lines exactly with the STL triangles.
-- SIBC is not yet supported in conformal mode.
-
-The notebook `004_Conformal-geometry.ipynb` walks through a complete example and compares it with the staircase geometry.
-
 ### Setting up the electromagnetic solver
 
 Once the simulation domain has been defined through the geometry and the grid, the electromagnetic (EM) solver can be created. The solver implemented in `wakis` uses the Finite Integration Technique (FIT) [^1]. The recipe on how to instantiate the `SolverFIT3D` class is given below:
@@ -241,7 +217,7 @@ solver = SolverFIT3D(
 ```
 
 #### Simulation timestep
-The solver calculates `solver.dt` from the smallest cell width in each direction and the CFL number. Conductivity can impose a smaller timestep. To specify a timestep explicitly, pass `dt=...` when constructing `SolverFIT3D`. With conformal cut cells this estimate is not guaranteed to be stable; `solver.compute_stable_timestep()` computes the exact limit and reports whether `solver.dt` is stable.
+The solver calculates `solver.dt` from the smallest cell width in each direction and the CFL number. Conductivity can impose a smaller timestep. To specify a timestep explicitly, pass `dt=...` when constructing `SolverFIT3D`.
 
 ### Boundary conditions
 The required parameters `bc_low` and `bc_high` allow to choose the 6 boundary conditions for our simulation box. For the lower-end boundaries bc_low = [x-, y-, z-] and for the high-end boundaries bc_high = [x+, y+, z+] is used. The supported values to give for -/+ boundaries are:
@@ -327,27 +303,6 @@ Since `wakis` supports anisotropy, each material tensor stores $x$, $y$, and $z$
 
 ```{tip}
 Material tensors and electromagnetic fields are `Field` objects. Use their `inspect()` method to check a 2D slice before running the simulation.
-```
-
-#### Checking the geometry on the mesh
-
-`solver.plot_mesh_materials()` shows one grid plane with the mesh, the effective material of every face and the exact STL cross-section (black lines), so you can check how the mesh represents the geometry. It works for `geometry_mode="staircase"` and `"conformal"` grids.
-
-The material of a FIT DOF belongs to the face its edge pierces, so the view depends on the grid:
-
-- `grid_type="primal"`: primal faces coloured by $\mu_r$. In conformal mode, faces cut by a PEC wall are coloured only in their part inside the normal material (the PEC part is grey), and cut edges are drawn only up to the wall.
-- `grid_type="dual"`: dual faces coloured by $\varepsilon_r$ or $\sigma$ (`quantity="eps"` or `"sigma"`). Faces whose electric edge lies in PEC are grey.
-
-The plane normal selects the tensor component (an $x$-normal plane shows the $x$-components). Red marks show the conformal stabilization: faces raised by the area floor and eliminated edges. In conformal mode, markers locate the edges counted in the geometry diagnostics warning: orange circles for structure thinner than the mesh (`thin feature`), magenta crosses where the STL crossings disagree with the point classification (`inconsistent`, e.g. an open STL surface). The legend gives their number in the plane; `show_diagnostics=False` hides them.
-
-```python
-# static view of the dual z-plane with index 10
-fig, ax = solver.plot_mesh_materials(grid_type="dual", normal="z", index=10, quantity="eps")
-
-# interactive: buttons for the material (mu: primal grid, eps/sigma: dual
-# grid) and the normal, slider for the plane (redraws when released)
-# (in Jupyter, enable an interactive backend first: %matplotlib widget)
-fig, ax = solver.plot_mesh_materials(grid_type="primal", interactive=True)
 ```
 
 ### Field coordinates and inspection
