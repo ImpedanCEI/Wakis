@@ -11,6 +11,7 @@ from scipy.optimize import brentq
 from scipy.special import j0, j1, jn_zeros, y0, y1
 
 from wakis import GridFIT3D, SolverFIT3D, WakeSolver
+from wakis.conformal.plotting import _mesh_slice_data
 
 # PEC pillbox: radius R, length L (closed by the PEC domain boundaries in z).
 R = 0.1
@@ -465,7 +466,7 @@ def test_plot_mesh_materials_diagnostics(tmp_path):
         ("dual", "z", 6, {"thin_feature": 25, "inconsistent": 0}),
         ("primal", "z", 2, {"thin_feature": 0, "inconsistent": 3}),
     ):
-        data = solver._mesh_slice_data(grid_type, normal, index, "eps", [])
+        data = _mesh_slice_data(solver, grid_type, normal, index, "eps", [])
         counts = {key: len(points) for key, points in data["diagnostics"].items()}
         assert counts == expected
 
@@ -484,6 +485,6 @@ def test_plot_mesh_materials_diagnostics(tmp_path):
 
     # Without use_stl the solver has no cut-cell metrics: plain mesh, no markers.
     plain = SolverFIT3D(grid, bg="pec", verbose=0)
-    data = plain._mesh_slice_data("dual", "z", 6, "eps", [])
+    data = _mesh_slice_data(plain, "dual", "z", 6, "eps", [])
     assert all(len(points) == 0 for points in data["diagnostics"].values())
     plain.plot_mesh_materials("primal", normal="z", ax=Figure().add_subplot())

@@ -15,6 +15,8 @@ alone, so the engines are interchangeable.
 - ``metrics``: cut primal edge lengths and face areas at PEC/SIBC walls
 - ``stabilization``: small cut-cell treatment (area floor)
 - ``materials``: effective materials at cut edges and faces
+- ``plotting``: mesh and material view of a grid plane
+  (``SolverFIT3D.plot_mesh_materials``)
 
 ``GridFIT3D`` selects the engine (``conformal_method``) and builds the
 geometry with ``build_conformal_geometry``; ``SolverFIT3D`` applies the

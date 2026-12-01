@@ -33,3 +33,9 @@ materials
 
 .. automodule:: wakis.conformal.materials
    :members:
+
+plotting
+--------
+
+.. automodule:: wakis.conformal.plotting
+   :members:
