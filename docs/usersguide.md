@@ -69,19 +69,20 @@ Note that the number of cells will heavily affect the simulation time (in partic
 
 Choose a **meshing method**:
 
-- `"legacy"` (default) uses PyVista's signed-distance classifier on uniform or
+- `"auto"` (default) uses `"voxelize_rectilinear"` for uniform grids and `"legacy"` for nonuniform grids.
+- `"voxelize_rectilinear"` requires uniform spacing along each axis.
+- `"legacy"` uses PyVista's signed-distance classifier on uniform or
   nonuniform grids. Use closed STL surfaces with outward-facing triangle
   winding. Samples exactly on the surface are included.
-- `"voxelize_rectilinear"`: requires a uniform grid.
 - `"implicit_distance"` and `"interior_points"` have been removed and raise
   `NotImplementedError` with a migration message.
 
 Both methods produce two boolean `Field` objects per solid:
 
-| Mask | Material coefficients | Coordinates |
-| --- | --- | --- |
+| Mask                     | Material coefficients                 | Coordinates                          |
+| ------------------------ | ------------------------------------- | ------------------------------------ |
 | `grid.primal_masks[key]` | Inverse permittivity and conductivity | `grid.primal_coords` (E/J locations) |
-| `grid.dual_masks[key]` | Inverse permeability | `grid.dual_coords` (H locations) |
+| `grid.dual_masks[key]`   | Inverse permeability                  | `grid.dual_coords` (H locations)     |
 
 Each Field stores `3 * Nx * Ny * Nz` values, one block per component. Both masks come from a **shared 2× sampling lattice**, reused for all solids. Masks include vacuum solids and are preserved by grid HDF5 save/load.
 

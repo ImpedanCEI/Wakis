@@ -12,7 +12,7 @@ def test_nonuniform_stl_faces(tmp_path):
     """Check the default STL classification at staggered points on a nonuniform grid.
 
     The grid spacing changes at zero, and the PEC cube faces **coincide** with
-    grid planes. The default method uses signed distance on the
+    grid planes. The default method "auto" uses signed distance on the
     nonuniform axes. For each component, compare the physical samples of the
     primal and dual masks with the analytic cube bounds. The bounds are
     inclusive so that face, edge, and corner samples belong to the solid.
@@ -146,7 +146,12 @@ def test_grid_h5_roundtrip_with_solid(tmp_path):
 
 @pytest.mark.parametrize(
     "method,nonuniform",
-    [("voxelize_rectilinear", False), ("legacy", False), ("legacy", True)],
+    [
+        ("auto", False),
+        ("voxelize_rectilinear", False),
+        ("legacy", False),
+        ("legacy", True),
+    ],
 )
 def test_staggered_masks(tmp_path, method, nonuniform):
     """Translated solids classify electric and magnetic samples and survive HDF5.
