@@ -332,12 +332,35 @@ def test_wall_conductivity(pillbox_stls, rod_type):
         assert solver.dt == pytest.approx(cfl, rel=1e-6)
 
 
-def test_conductor_background_type():
-    """A conformal grid without bg_material_type traces its cuts with a
+@pytest.mark.parametrize(
+    "declared, bg, valid",
+    [
+        ("pec", "pec", True),
+        ("pec", [np.inf, 1.0, 0.0], True),
+        ("normal", "vacuum", True),
+        ("pec", "vacuum", False),
+        ("normal", "pec", False),
+        ("normal", "unknown_material", False),
+        (None, "vacuum", True),
+        (None, "pec", False),
+    ],
+)
+def test_background_matches_grid(declared, bg, valid):
+    """The solver background must match the background type the grid
+    declared: a PEC type needs a PEC material (eps_r = inf) and vice
+    versa. A conformal grid without bg_material_type traced its cuts with a
     normal background, so a PEC solver background is rejected."""
-    grid = GridFIT3D(0, 1, 0, 1, 0, 1, 3, 3, 3, geometry_mode="conformal", verbose=0)
-    with pytest.raises(ValueError, match="bg_material_type='pec'"):
-        SolverFIT3D(grid, bg="pec", verbose=0)
+    grid = GridFIT3D(
+        0, 1, 0, 1, 0, 1, 3, 3, 3,
+        geometry_mode="conformal",
+        bg_material_type=declared,
+        verbose=0,
+    )  # fmt: skip
+    if valid:
+        SolverFIT3D(grid, bg=bg, verbose=0)
+    else:
+        with pytest.raises(ValueError):
+            SolverFIT3D(grid, bg=bg, verbose=0)
 
 
 def test_conformal_grid_h5_roundtrip(pillbox_stls, tmp_path):

@@ -23,7 +23,7 @@ from .conformal.stabilization import (
 )
 from .field import Field
 from .logger import Logger
-from .materials import VALID_MATERIAL_TYPES, material_lib
+from .materials import material_lib
 from .plotting import PlotMixinSolver as PlotMixin
 from .routines import RoutinesMixin
 
@@ -619,75 +619,31 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.solverInitializationTime = time.time() - t0
         self.update_logger(["solverInitializationTime"])
 
-    def _infer_background_material_type(
-        self,
-        bg,
-    ):
+    def _infer_background_material_type(self, bg):
         """
-        Infer the material treatment that is unambiguously implied by
-        the supplied background material.
-
-        This is primarily retained for backward compatibility. New grids
-        should define ``grid.bg_material_type`` explicitly.
+        Material type implied by the solver background ``bg`` (a material
+        key or [eps_r, mu_r, sigma]): "pec" for eps_r = inf, else "normal".
+        Used for grids without ``bg_material_type`` and to check that the
+        type the grid declares matches ``bg``.
         """
         if isinstance(bg, str):
-            material_key = bg.lower()
-
-            if material_key == "pec":
-                return "pec"
-
-            if material_key not in material_lib:
+            if bg.lower() not in material_lib:
                 raise ValueError(f"Unknown background material {bg!r}.")
+            bg = material_lib[bg.lower()]
+        return "pec" if np.isinf(bg[0]) else "normal"
 
-            material = material_lib[material_key]
-
-            if np.isinf(material[0]):
-                return "pec"
-
-            return "normal"
-
-        if np.isinf(bg[0]):
-            return "pec"
-
-        return "normal"
-
-    def _validate_background_material(
-        self,
-        bg,
-    ):
+    def _validate_background_material(self, bg):
         """
-        Check that the solver background material is compatible with
-        the material treatment declared by the grid.
+        Check that the solver background ``bg`` matches the background type
+        of the grid, with which its conformal cuts were traced: a PEC type
+        needs a PEC material (eps_r = inf) and vice versa.
         """
-        declared_type = self.bg_material_type
-
-        if declared_type not in (VALID_MATERIAL_TYPES):
+        bg_is_pec = self._infer_background_material_type(bg) == "pec"
+        if (self.bg_material_type == "pec") != bg_is_pec:
             raise ValueError(
-                "Invalid grid background material "
-                f"type {declared_type!r}. "
-                f"Expected one of "
-                f"{VALID_MATERIAL_TYPES}."
-            )
-
-        inferred_type = self._infer_background_material_type(bg)
-
-        # PEC is unambiguous from the constitutive material:
-        # eps_r = infinity / material key "pec".
-        if declared_type == "pec" and inferred_type != "pec":
-            raise ValueError(
-                "The grid declares the background "
-                "as PEC, but the material passed "
-                f"to SolverFIT3D is {bg!r} and "
-                "does not represent a PEC."
-            )
-
-        if declared_type != "pec" and inferred_type == "pec":
-            raise ValueError(
-                "The material passed to "
-                "SolverFIT3D represents a PEC, "
-                "but the grid declares the "
-                "background material type as "
-                f"{declared_type!r}."
+                "The grid declares the background material type "
+                f"{self.bg_material_type!r}, but the material passed to "
+                f"SolverFIT3D is {bg!r}; a PEC background needs both."
             )
 
     def _move_CPML_to_mkl(self):
