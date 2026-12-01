@@ -10,6 +10,7 @@ background material check and HDF5 persistence.
 
 import numpy as np
 import pytest
+from scipy.constants import epsilon_0
 
 from wakis import GridFIT3D, SolverFIT3D
 
@@ -61,7 +62,7 @@ def test_background(grid_background, solver_bg, expected):
         return
     grid, solver = build()
     assert (grid.bg_material_type or "normal") == expected[0]
-    assert solver.background[0] == expected[1]
+    assert solver.eps_bg / epsilon_0 == pytest.approx(expected[1])
 
 
 def test_conformal_grid_h5_roundtrip(pillbox_stls, tmp_path):

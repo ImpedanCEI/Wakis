@@ -213,12 +213,13 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.iA = grid.iA
         self.tL = grid.tL.copy()  # will change with periodic BCs
         self.itA = grid.itA.copy()  # will change with periodic BCs
-        # Background material [eps_r, mu_r, sigma], normally from the grid.
+        # Background material, normally from the grid; ``background`` keeps
+        # the form it was given in (as logged), the values follow from it.
         if bg is None:
-            self.background = grid.bg_material or material_values("vacuum")
+            self.background = grid.bg_material or [1.0, 1.0, 0.0]
         else:
-            self.background = material_values(bg)
-            if grid.bg_material is not None and self.background != grid.bg_material:
+            self.background = bg
+            if grid.bg_material is not None and material_values(bg) != grid.bg_material:
                 raise ValueError(
                     f"The background is given to GridFIT3D (bg_material="
                     f"{grid.bg_material!r}) and to SolverFIT3D (bg={bg!r}) with "
@@ -227,7 +228,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             # The conformal cuts were traced with the grid's background type.
             grid_type = grid.bg_material_type or "normal"
             if grid.geometry_mode == "conformal" and (grid_type == "pec") != bool(
-                np.isinf(self.background[0])
+                np.isinf(material_values(bg)[0])
             ):
                 raise ValueError(
                     f"The conformal grid traced its cuts with a {grid_type!r} "
@@ -400,7 +401,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         # Materials
         if verbose:
             print("Adding material tensors...")
-        eps_r, mu_r, sigma = self.background
+        eps_r, mu_r, sigma = material_values(self.background)
         self.eps_bg, self.mu_bg, self.sigma_bg = eps_r * eps_0, mu_r * mu_0, sigma
         if sigma > 0.0:
             self.use_conductivity = True
