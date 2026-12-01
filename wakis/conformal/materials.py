@@ -20,8 +20,11 @@ import numpy as np
 from .intersections import (
     _gather,
     _sparse_lookup,
+    edge_region_ids,
+    flat_field_index,
     geometry_array_to_field_component,
     group_rows,
+    region_type_flags,
 )
 from .metrics import conductor_cuts
 
@@ -70,12 +73,12 @@ def _edge_parts(grid, region_values, axis, line_grid):
     normal : ndarray of float, shape (n, 3)
         Interface normal of the edge (of its first part).
     """
-    is_normal, _ = grid._region_type_flags()
+    is_normal, _ = region_type_flags(grid)
     N = grid.Nx * grid.Ny * grid.Nz
     direction = "xyz"[axis]
     parts = grid.edge_fractions[line_grid][direction]
     # Dual edges in the boundary planes have no DOF.
-    flat = grid._flat_field_index(line_grid, "edge", direction, parts.index)
+    flat = flat_field_index(grid, line_grid, "edge", direction, parts.index)
     has_dof = flat >= 0
     region = parts.region[has_dof]
     fraction = parts.fraction[has_dof]
@@ -106,7 +109,7 @@ def _face_parts(grid, region_values, axis, face_grid):
     DOF indices within the component, area-weighted arithmetic (parallel)
     value and interface normal (of the first part).
     """
-    is_normal, _ = grid._region_type_flags()
+    is_normal, _ = region_type_flags(grid)
     N = grid.Nx * grid.Ny * grid.Nz
     parts = grid.face_fractions[face_grid]
     in_component = parts.face // N == axis
@@ -254,7 +257,7 @@ def conformal_materials(grid, region_values):
         ``materials[name][direction]``: arrays of shape (Nx, Ny, Nz) for
         ``eps_r``, ``mu_r`` and ``sigma``.
     """
-    is_normal, is_conductor = grid._region_type_flags()
+    is_normal, is_conductor = region_type_flags(grid)
     shape = (grid.Nx, grid.Ny, grid.Nz)
     N = grid.Nx * grid.Ny * grid.Nz
 
@@ -279,7 +282,7 @@ def conformal_materials(grid, region_values):
     for axis, direction in enumerate("xyz"):
         # Electric DOFs: primal edges. Ghost edges copy the nearest region
         # IDs; their length is zero.
-        start, end = grid._get_edge_region_ids("primal", direction)
+        start, end = edge_region_ids(grid, "primal", direction)
         start = geometry_array_to_field_component(
             start, "primal_edge", direction, shape, "nearest"
         )
@@ -305,7 +308,7 @@ def conformal_materials(grid, region_values):
         materials["sigma"][direction][fully_conductor] = 0.0
 
         # Magnetic DOFs: dual edges, conductor cuts through primal faces.
-        start, end = grid._get_edge_region_ids("dual", direction)
+        start, end = edge_region_ids(grid, "dual", direction)
         start = geometry_array_to_field_component(start, "dual_edge", direction, shape)
         end = geometry_array_to_field_component(end, "dual_edge", direction, shape)
         materials["mu_r"][direction] = endpoint_material("mu_r", start, end)

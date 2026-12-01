@@ -15,7 +15,7 @@ handled through the effective materials (``materials.py``).
 import numpy as np
 
 from ..field import Field
-from .intersections import group_rows
+from .intersections import flat_field_index, group_rows, region_type_flags
 
 
 def _normal_share(grid, keys, regions, fractions):
@@ -25,7 +25,7 @@ def _normal_share(grid, keys, regions, fractions):
     conductor. A part counts by its region, also with a zero share (a
     crossing on a node).
     """
-    is_normal, is_conductor = grid._region_type_flags()
+    is_normal, is_conductor = region_type_flags(grid)
     items, row_item = group_rows(keys)
     n = len(items)
     share = np.bincount(row_item, weights=fractions * is_normal[regions], minlength=n)
@@ -50,11 +50,11 @@ def conductor_cuts(grid):
         Flat indices of the cut faces, the area fraction of their normal
         part and the solid ID of its largest normal part.
     """
-    is_normal, _ = grid._region_type_flags()
+    is_normal, _ = region_type_flags(grid)
 
     edges, edge_fractions = [], []
     for direction, parts in grid.edge_fractions["primal"].items():
-        flat = grid._flat_field_index("primal", "edge", direction, parts.index)
+        flat = flat_field_index(grid, "primal", "edge", direction, parts.index)
         edge, _, share, cut = _normal_share(grid, flat, parts.region, parts.fraction)
         edges.append(edge[cut])
         edge_fractions.append(share[cut])

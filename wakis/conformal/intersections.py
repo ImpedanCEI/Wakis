@@ -30,7 +30,7 @@ the mapping of geometry arrays to field DOFs
 (``geometry_array_to_field_component``).
 
 Edges are given by their geometry index (i, j, k) within their edge family,
-faces by their flat field index (see ``GridFIT3D._flat_field_index``).
+faces by their flat field index (see ``flat_field_index``).
 Region IDs are the solid IDs of ``GridFIT3D.region_ids``, 0 being the
 background.
 """
@@ -158,6 +158,133 @@ class EdgeIntersections:
             )
 
 
+def solid_ids(stl_keys, stl_material_types, bg_material_type):
+    """
+    Number the background and the STL solids for the conformal engines.
+
+    Solid ID 0 is the background; the STL solids get IDs 1, 2, ... in the
+    order of ``stl_keys``, which is also their precedence (later solids
+    overwrite earlier ones). A background without ``bg_material_type`` is
+    treated as normal (the solver rejects a conductor background then).
+    Users keep working with the STL keys.
+
+    Returns
+    -------
+    region_id_to_key, region_key_to_id, region_material_types : dict
+        The STL key of every ID (None for the background), the ID of every
+        key, and the material type of every ID.
+    """
+    region_id_to_key = {0: None}
+    region_key_to_id = {}
+    region_material_types = {0: bg_material_type or "normal"}
+    for region_id, key in enumerate(stl_keys, start=1):
+        region_id_to_key[region_id] = key
+        region_key_to_id[key] = region_id
+        region_material_types[region_id] = stl_material_types[key]
+    return region_id_to_key, region_key_to_id, region_material_types
+
+
+def node_region_ids(grid):
+    """
+    Solid ID of every primal and dual node, from the node masks of the grid.
+
+    This shared node classification is the input of every conformal engine;
+    later solids overwrite earlier ones where they overlap.
+
+    Returns
+    -------
+    dict
+        Per grid type, an integer array of the node shape.
+    """
+    dtype = np.min_scalar_type(len(grid.stl_solids))
+    region_ids = {}
+    for grid_type, node_masks in (
+        ("primal", grid.primal_node_masks),
+        ("dual", grid.dual_node_masks),
+    ):
+        shape = tuple(len(c) for c in grid._get_grid_coordinates(grid_type))
+        ids = np.zeros(shape, dtype=dtype)
+        for key, region_id in grid.region_key_to_id.items():
+            ids[np.asarray(node_masks[key], dtype=bool)] = region_id
+        region_ids[grid_type] = ids
+    return region_ids
+
+
+def region_type_flags(grid):
+    """
+    Boolean arrays indexed by region ID: normal material, and conductor
+    (PEC or SIBC).
+    """
+    types = np.array(
+        [grid.region_material_types[r] for r in range(len(grid.region_id_to_key))]
+    )
+    return types == "normal", (types == "pec") | (types == "sibc")
+
+
+def is_conductor_region(grid, region_id):
+    """Whether the region is a conductor (PEC or SIBC)."""
+    return grid.region_material_types[region_id] in ("pec", "sibc")
+
+
+def edge_region_ids(grid, grid_type, direction):
+    """Start and end region IDs of all edges in one direction (views)."""
+    region_ids = grid.region_ids[grid_type]
+    if direction == "x":
+        return (region_ids[:-1, :, :], region_ids[1:, :, :])
+    if direction == "y":
+        return (region_ids[:, :-1, :], region_ids[:, 1:, :])
+    return (region_ids[:, :, :-1], region_ids[:, :, 1:])
+
+
+def flat_field_index(grid, grid_type, kind, direction, index):
+    """
+    Flat field index of primal/dual edges or faces.
+
+    Parameters
+    ----------
+    grid : GridFIT3D
+    grid_type : {"primal", "dual"}
+    kind : {"edge", "face"}
+        Edges are given by their direction, faces by their normal.
+    direction : {"x", "y", "z"}
+    index : array_like of int, shape (..., 3)
+        Indices (i, j, k) into the geometry array of that edge or face
+        family, e.g. shape (Nx-1, Ny, Nz) for primal x-edges.
+
+    Returns
+    -------
+    ndarray of int64
+        Index into ``Field.array``, ``c * N + i + Nx * (j + Ny * k)`` for
+        the field component c of the DOF, or -1 where the edge or face has
+        no field DOF (dual edges and faces on the low domain boundary).
+
+    Notes
+    -----
+    Primal edges and faces carry the E and H DOFs at their own index. The
+    dual grid has one more node per axis, starting on the boundary, so the
+    midpoint between primal nodes i and i+1 is dual node i+1: the dual
+    x-edge (i, j+1, k+1) belongs to Hx(i, j, k), the dual x-face
+    (i+1, j, k) to Ex(i, j, k), and likewise for y and z.
+    """
+    axis = "xyz".index(direction)
+    offset = np.zeros(3, dtype=np.int64)
+    if grid_type == "dual" and kind == "edge":
+        offset[:] = 1
+        offset[axis] = 0
+    elif grid_type == "dual":
+        offset[axis] = 1
+
+    field = np.asarray(index, dtype=np.int64) - offset
+    shape = np.array([grid.Nx, grid.Ny, grid.Nz])
+    valid = np.all((field >= 0) & (field < shape), axis=-1)
+    flat = (
+        axis * grid.Nx * grid.Ny * grid.Nz
+        + field[..., 0]
+        + grid.Nx * (field[..., 1] + grid.Ny * field[..., 2])
+    )
+    return np.where(valid, flat, -1)
+
+
 def group_rows(keys):
     """
     Group fraction rows by their item (edge or face): the sorted unique
@@ -188,8 +315,8 @@ def _gather(values, position, fill):
 
 def normal_normal_edge_mask(grid, grid_type, direction):
     """Edges whose two endpoints lie in different normal-material regions."""
-    start, end = grid._get_edge_region_ids(grid_type, direction)
-    is_normal, _ = grid._region_type_flags()
+    start, end = edge_region_ids(grid, grid_type, direction)
+    is_normal, _ = region_type_flags(grid)
     return (start != end) & is_normal[start] & is_normal[end]
 
 
@@ -427,8 +554,8 @@ def split_faces(grid, grid_type, edges):
         face = np.unique(np.concatenate(candidates), axis=0)
         split = face_polygons(grid, grid_type, face_direction, face, edges)
         records["face"].append(
-            grid._flat_field_index(
-                grid_type, "face", face_direction, face[split["position"]]
+            flat_field_index(
+                grid, grid_type, "face", face_direction, face[split["position"]]
             )
         )
         records["regions"].append(split["regions"])
@@ -461,7 +588,7 @@ def edge_diagnostic_masks(grid, grid_type, direction):
     (STL crossings and node classification disagree, e.g. open
     surfaces). Returns both as boolean edge masks.
     """
-    start, _ = grid._get_edge_region_ids(grid_type, direction)
+    start, _ = edge_region_ids(grid, grid_type, direction)
     masks = []
     for key in ("thin_feature", "inconsistent"):
         mask = np.zeros(start.shape, dtype=bool)
@@ -519,7 +646,7 @@ def warn_diagnostics(diagnostics):
 #   dual   x-edge (Nx,   Ny+1, Nz+1)  (i,j+1,k+1) -> Hx(i,j,k)
 #   dual   x-face (Nx+1, Ny,   Nz  )  (i+1,j,k)   -> Ex(i,j,k)
 #
-# and cyclically for y and z (see GridFIT3D._flat_field_index).
+# and cyclically for y and z (see flat_field_index).
 
 
 def geometry_array_to_field_component(values, kind, direction, shape, fill_value=None):

@@ -17,6 +17,45 @@ low-frequency modes.
 import numpy as np
 
 
+def stabilization_settings(method, fraction, min_edge_fraction):
+    """
+    Validate the small-cut-cell treatment of ``GridFIT3D``.
+
+    Parameters
+    ----------
+    method : {None, "area_floor"}
+        ``conformal_stabilization``.
+    fraction : float or None
+        Area floor, 0 < value <= 1; None gives 0.1.
+    min_edge_fraction : float or None
+        Conductor-cut edges with a smaller active fraction are eliminated,
+        0 <= value < 0.5; None gives the area floor (at most 0.49).
+
+    Returns
+    -------
+    method, area_floor, min_edge_fraction
+        ``method`` as "none" or "area_floor"; the two values are 0 without
+        the area floor.
+    """
+    method = "none" if method is None else str(method).lower()
+    if method not in ("none", "area_floor"):
+        raise ValueError("conformal_stabilization must be None or 'area_floor'.")
+    if method == "none":
+        return method, 0.0, 0.0
+
+    fraction = 0.1 if fraction is None else float(fraction)
+    min_edge_fraction = (
+        min(fraction, 0.49) if min_edge_fraction is None else float(min_edge_fraction)
+    )
+    if not (0.0 < fraction <= 1.0):
+        raise ValueError(
+            "Area floor requires 0 < conformal_stabilization_fraction <= 1."
+        )
+    if not (0.0 <= min_edge_fraction < 0.5):
+        raise ValueError("conformal_min_edge_fraction must satisfy 0 <= value < 0.5.")
+    return method, fraction, min_edge_fraction
+
+
 def area_floor(face_fraction, floor):
     """
     Raise the area fractions of conductor-cut faces to ``floor``.

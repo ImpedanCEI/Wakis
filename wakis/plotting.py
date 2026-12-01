@@ -9,7 +9,11 @@ import pyvista as pv
 from scipy.constants import epsilon_0 as eps_0
 from scipy.constants import mu_0
 
-from .conformal.intersections import face_polygons
+from .conformal.intersections import (
+    face_polygons,
+    flat_field_index,
+    region_type_flags,
+)
 
 
 class PlotMixinSolver:
@@ -1810,12 +1814,12 @@ class PlotMixinSolver:
                 axis=-1,
             ).reshape(-1, 2)
             face = np.insert(face, axis, index, axis=1)
-            flat = grid._flat_field_index("primal", "face", normal, face)
+            flat = flat_field_index(grid, "primal", "face", normal, face)
             floored = np.zeros(values.shape, dtype=bool)
             unresolved = np.zeros(values.shape, dtype=bool)
             if conformal:
                 floored = np.isin(flat, self.area_floored_faces).reshape(values.shape)
-                _, is_conductor = grid._region_type_flags()
+                _, is_conductor = region_type_flags(grid)
                 conductor = is_conductor[plane(grid.region_ids["primal"])]
                 corners = np.stack(
                     [

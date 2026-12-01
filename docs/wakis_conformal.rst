@@ -2,6 +2,7 @@ conformal package
 =================
 
 .. automodule:: wakis.conformal
+   :members:
 
 intersections
 -------------

@@ -15,6 +15,7 @@ from wakis import GridFIT3D, SolverFIT3D
 from wakis.conformal.intersections import (
     edge_diagnostic_masks,
     face_polygons,
+    flat_field_index,
     geometry_array_to_field_component,
 )
 
@@ -165,7 +166,7 @@ def _face_shares(grid, grid_type, direction, index, region):
     )
     share = (corner_regions[:, 0] == region).astype(float)
     share[np.any(corner_regions != corner_regions[:, :1], axis=1)] = -1.0
-    flat = grid._flat_field_index(grid_type, "face", direction, index)
+    flat = flat_field_index(grid, grid_type, "face", direction, index)
     parts = grid.face_fractions[grid_type]
     listed = np.isin(flat, parts.face)
     mine = dict(zip(parts.face[parts.region == region].tolist(),
@@ -521,7 +522,7 @@ def test_coincident_wall(tmp_path):
             start = regions[tuple(cuts.index.T)]
             end = regions[tuple((cuts.index + step).T)]
             pair = (np.minimum(start, end) == 0) & (np.maximum(start, end) == slab)
-            flat = g._flat_field_index("primal", "edge", direction, cuts.index[pair])
+            flat = flat_field_index(g, "primal", "edge", direction, cuts.index[pair])
             edges.append(np.column_stack((flat, cuts.alpha[pair])))
         edges = np.concatenate(edges)
         # PEC parts of the faces split between PEC and the slab.
@@ -605,7 +606,7 @@ def test_flat_field_index():
             ).ravel(order="F")
 
             index = np.indices(shape).reshape(3, -1).T
-            flat = grid._flat_field_index(grid_type, kind, direction, index)
+            flat = flat_field_index(grid, grid_type, kind, direction, index)
             valid = flat >= 0
             local = flat[valid] - axis * solver.N
             assert np.array_equal(expected[local], geometry_id.ravel()[valid])
@@ -684,7 +685,7 @@ def test_face_split_tilted_plane(tmp_path):
                     split["vertices"][k], split["fractions"][k]
                 ):
                     assert area(polygon) == pytest.approx(fraction * face_area)
-            flat = grid._flat_field_index(grid_type, "face", direction, face[crossed])
+            flat = flat_field_index(grid, grid_type, "face", direction, face[crossed])
             n_listed += np.count_nonzero(flat >= 0)
         assert len(np.unique(grid.face_fractions[grid_type].face)) == n_listed
 

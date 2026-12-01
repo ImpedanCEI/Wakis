@@ -16,7 +16,7 @@ diagnostics; the faces are split along the crossings in
 ``intersections.py``.
 
 The entry point is ``trace_intersections(grid)``, called by
-``GridFIT3D._build_intersections`` for ``conformal_method="raytracing"``.
+``build_conformal_geometry`` for ``conformal_method="raytracing"``.
 
 Limits: faces are split along one straight line between two cut points, so
 a face pierced by an edge or tip of a solid, or crossed by two separate
@@ -38,6 +38,8 @@ from vtkmodules.vtkCommonDataModel import vtkStaticCellLocator
 from .intersections import (
     EdgeFractions,
     EdgeIntersections,
+    edge_region_ids,
+    is_conductor_region,
     normal_normal_edge_mask,
 )
 
@@ -296,7 +298,7 @@ def _select_interface_hit(grid, groups, left_region, right_region):
     def priority(hit):
         surface_id = hit["surface_id"]
         side = surface_id in (left_region, right_region)
-        side_conductor = side and grid._is_conductor_region(surface_id)
+        side_conductor = side and is_conductor_region(grid, surface_id)
         return (
             not side_conductor,
             not side,
@@ -419,7 +421,7 @@ def _resolve_edge(grid, hits, axis, start, end, start_inside, planar, alpha_tole
     # the faces around it cannot follow: their areas are reconstructed
     # from one interface per edge. The edge stays closed in its conductor
     # endpoints rather than combining an open edge with full face areas.
-    closed = grid._is_conductor_region(start) and grid._is_conductor_region(end)
+    closed = is_conductor_region(grid, start) and is_conductor_region(grid, end)
     if closed:
         parts = []
 
@@ -430,9 +432,9 @@ def _resolve_edge(grid, hits, axis, start, end, start_inside, planar, alpha_tole
     # conductor endpoint keeps its own wall (a coating on it is dropped,
     # not the wall moved); otherwise use the interface nearest the edge
     # midpoint.
-    if grid._is_conductor_region(end):
+    if is_conductor_region(grid, end):
         representative = candidates[-1]
-    elif grid._is_conductor_region(start):
+    elif is_conductor_region(grid, start):
         representative = candidates[0]
     else:
         representative = min(candidates, key=lambda hit: abs(hit["alpha"] - 0.5))
@@ -469,7 +471,7 @@ def _trace_edges(grid, grid_type, direction, surfaces, facet_planes, alpha_toler
     axis = "xyz".index(direction)
     coordinates = grid._get_grid_coordinates(grid_type)
     transverse_axes = [k for k in range(3) if k != axis]
-    start_regions, end_regions = grid._get_edge_region_ids(grid_type, direction)
+    start_regions, end_regions = edge_region_ids(grid, grid_type, direction)
     transition = start_regions != end_regions
     transverse_shape = np.delete(grid.region_ids[grid_type].shape, axis)
     lines = np.ndindex(*transverse_shape)
