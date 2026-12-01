@@ -23,8 +23,7 @@ a face pierced by an edge or tip of a solid, or crossed by two separate
 pieces of a surface, gets an approximate area. Dual grid lines are traced
 only where neighbouring nodes lie in different regions: a dual edge that
 passes through a solid with both end nodes outside it is not seen, and not
-reported. ``tests/test_022_conformal_geometry.py`` marks both cases as
-expected failures.
+reported.
 """
 
 import numpy as np
