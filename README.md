@@ -2,7 +2,7 @@
 
 > Open-source **Wak**e and **I**mpedance **S**olver
 
-[![Documentation Status](https://readthedocs.org/projects/wakis/badge/?version=latest)](https://wakis.readthedocs.io/en/latest/?badge=latest)
+[![Documentation Status](https://readthedocs.org/projects/wakis/badge/?version=latest)](https://wakis.readthedocs.io/)
 [![nightly_tests_CPU_py3.14](https://github.com/ImpedanCEI/Wakis/actions/workflows/nightly_tests_CPU_p3.14.yml/badge.svg)](https://github.com/ImpedanCEI/Wakis/actions/workflows/nightly_tests_CPU_p3.14.yml)
 [![codecov](https://codecov.io/github/elenafuengar/wakis/graph/badge.svg?token=7QPYJC23A0)](https://codecov.io/github/elenafuengar/wakis)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -20,7 +20,7 @@
 🚀 Some of `wakis` features:
 * Wake potential and impedance calculations for particle beams with different relativistic $\beta$
 * Material tensors: permittivity $\varepsilon$, permeability $\mu$, conductivity $\sigma$. Possibility of anisotropy.
-* CAD geometry importer (`STL` & `STEP` format) for definition of embedded boundaries and material regions, based on [`pyvista`](https://github.com/pyvista/pyvista), with sub-cell smoothing added in [v0.8.0](https://github.com/ImpedanCEI/wakis/releases/tag/v0.8.0).
+* STL geometry import with PyVista, upgraded in [v0.9.0](https://github.com/ImpedanCEI/wakis/releases/tag/v0.9.0) with staggered material masks supporting uniform or non-uniform meshing.
 * Snappy Smart mesh added in [v0.6.2](https://github.com/ImpedanCEI/wakis/releases/tag/v0.6.2)
 * Boundary conditions: PEC, PMC, periodic, first-order Mur absorbing boundaries (`abc`), PML and CPML, added in [v0.8.0](https://github.com/ImpedanCEI/wakis/releases/tag/v0.8.0)
 * Different time-domain sources: particle beam, planewave, gaussian wavepacket
@@ -40,7 +40,88 @@
 * For specific needs, please contact the developer 👩‍💻👋: elena.de.la.fuente.garcia@cern.ch
 
 ## How to use
-📖 Documentation, powered by `sphinx`, is available at [wakis.readthedocs.io](https://wakis.readthedocs.io)
+
+
+<details>
+<summary><strong>📖 Documentation</strong>, powered by <code>Sphinx</code>, is available at <a href="https://wakis.readthedocs.io/">wakis.readthedocs.io</a></summary>
+
+
+- Install Wakis and configure GPU or MPI support with the [Installation Guide](https://wakis.readthedocs.io/installation.html)
+- Set up a simulation, import geometry, and compute wake potentials and impedances following the [Users Guide](https://wakis.readthedocs.io/usersguide.html)
+- Explore the FIT formulation, boundary conditions, and wakefield theory in the [Physics Guide](https://wakis.readthedocs.io/physicsguide.html)
+- Look up classes, methods, and parameters in the [API Reference](https://wakis.readthedocs.io/wakis_api.html)
+
+</details>
+
+<br>
+
+<details>
+<summary><strong>⏩ Show a minimal runnable Wakefield simulation snippet</strong></summary>
+
+This quick start uses **Wakis 0.9.0**. Install that version before running the example.
+
+```bash
+python -m pip install "wakis==0.9.0"
+```
+
+```python
+import matplotlib.pyplot as plt
+import pyvista as pv
+import wakis
+
+# Generate STL geometry
+pipe = pv.Cylinder(direction=(0, 0, 1), radius=0.10, height=0.90, resolution=48)
+chamber = pv.Cylinder(direction=(0, 0, 1), radius=0.20, height=0.40, resolution=48)
+cavity = pipe.triangulate().clean() | chamber.triangulate().clean() # boolean union
+cavity.clean(tolerance=1e-7).save("cavity.stl")
+
+# Define simulation grid
+grid = wakis.GridFIT3D(
+    -0.25, 0.25,  # x bounds [m]
+    -0.25, 0.25,  # y bounds [m]
+    -0.40, 0.40,  # z bounds [m]
+    Nx=33, Ny=33, Nz=51,
+    stl_solids={"cavity": "cavity.stl"},
+    stl_materials={"cavity": "vacuum"},
+)
+grid.inspect()
+grid.plot_stl_mask("cavity", component="z", add_stl=True)
+
+# Define the wakefield and beam settings
+wake = wakis.WakeSolver(
+    q=1e-9,        # beam charge [C]
+    sigmaz=10e-2,  # beam bunch length [m] -> defines fmax
+    results_folder="quickstart"
+)
+
+# Define the electromagnetic solver settings
+solver = wakis.SolverFIT3D(
+    grid,
+    wake,
+    bc_low=["pec", "pec", "pec"],
+    bc_high=["pec", "pec", "pec"],
+    bg=[30.0, 1.0, 30.0] # background material: εr, μr, σ [S/m]
+)
+solver.inspect()
+
+# Run the wakefield simulation
+solver.wakesolve(wakelength=0.5)
+
+# Inspect the EM fields and wakefield metrics
+solver.H.inspect()
+solver.E.inspect3D()
+
+plt.figure("Wake potential [V/pC] vs distance [m]")
+plt.plot(wake.s, wake.WP)
+
+plt.figure("Impedance magnitude [Ω] vs frequency [Hz]")
+plt.plot(wake.f, abs(wake.Z))
+
+plt.show()
+```
+
+</details>
+<br>
 
 Check 📁 [`examples/`](https://github.com/ImpedanCEI/wakis/tree/main/examples) and [`notebooks/`](https://github.com/ImpedanCEI/wakis/tree/main/notebooks) for different physical applications:
 * Planewave interacting with a PEC or dielectric sphere
@@ -54,39 +135,25 @@ Check 🌐📁 [`SWAN_tutorial/`](https://github.com/ImpedanCEI/SWAN_tutorial) f
 
 [gallery_url]:https://cern.ch/swanserver/cgi-bin/go?projurl=https://github.com/ImpedanCEI/SWAN_tutorial.git
 
-Check 🌐📁 [`BE-Seminar-demo/`](https://github.com/ImpedanCEI/BE-Seminar-demo) for a complete live demonstration of Wakis usage.
+Check 🌐📁 [`BE-Seminar-demo/`](https://indico.cern.ch/event/1608797/) for a complete live demonstration of Wakis usage.
 
 ## Installation
-Wakis supports Python 3.10 through 3.14 and can be installed in a `conda` or `venv` environment.
 
-📖 **For a detailed installation guide (GPU, MPI setup, FAQs), check our [documentation](https://wakis.readthedocs.io/en/latest/installation.html).**
+Wakis supports Python 3.10–3.14.
 
-### Install via PyPI
-For basic usage, simply run:
 ```bash
 pip install wakis
 ```
-For additional features, including **interactive 3D plots in Jupyter notebooks** and Wakis' satellite packages, use:
-```bash
-pip install wakis['all']
-```
 
-GPU execution also requires a CuPy build compatible with your CUDA or ROCm installation, and MPI execution requires `mpi4py` plus an MPI runtime. See the [GPU and MPI installation instructions](https://wakis.readthedocs.io/en/latest/installation.html) before running those examples.
-
-To install Wakis from the source, clone the repository and install it in *editable* mode:
-```bash
-git clone https://github.com/ImpedanCEI/wakis.git
-cd wakis
-pip install -e .
-```
-
-### Install via Docker
-A pre-built [Docker image of Wakis](https://hub.docker.com/r/edelafue/wakis) is available for easy setup and reproducibility.
+For interactive Jupyter plots and companion packages, install `wakis[all]`:
 
 ```bash
-sudo docker pull docker.io/edelafue/wakis:latest
-sudo docker run --rm -it docker.io/edelafue/wakis:latest /bin/bash
+pip install "wakis[all]"
 ```
+
+For GPU, MPI, and editable installs, see the [Installation Guide](https://wakis.readthedocs.io/installation.html). A [Docker image](https://hub.docker.com/r/edelafue/wakis) is also available.
+
+## Contribute
 
 💡 **Have a bug, feature request, or suggestion?** Open a [GitHub Issue](https://github.com/ImpedanCEI/wakis/issues) so the community can track it.
 
