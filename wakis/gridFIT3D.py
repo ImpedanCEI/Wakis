@@ -566,11 +566,18 @@ class GridFIT3D(PlotMixin):
                 "stl_method must be 'auto', 'legacy', or 'voxelize_rectilinear'."
             )
         if method != "legacy":
-            # All MPI ranks must classify with the same method, including
-            # ranks whose local z spacing happens to be uniform.
-            dz = np.diff(self.Z) if self.use_mpi else self.dz
+            # Check for uniform axis across all ranks
+            z = self.Z if self.use_mpi else self.z
             uniform = all(
-                np.allclose(axis, axis[0], atol=0) for axis in (self.dx, self.dy, dz)
+                np.allclose(
+                    np.diff(axis),
+                    axis[1] - axis[0],
+                    rtol=0,
+                    atol=10  # finfo gives tolerance according to dtype
+                    * np.finfo(np.result_type(axis.dtype, np.float32)).eps
+                    * max(abs(axis[0]), abs(axis[-1])),
+                )
+                for axis in (self.x, self.y, z)
             )
             if method == "auto":
                 method = "voxelize_rectilinear" if uniform else "legacy"
