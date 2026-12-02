@@ -20,7 +20,9 @@ to vacuum: eps = eps_r * eps_0 and mu = mu_r * mu_0. Conductivity is in S/m.
 
 import numpy as np
 
-VALID_MATERIAL_TYPES = ("normal", "pec", "sibc")
+# Material treatments of the STL solids and the background. Surface
+# impedance walls ("sibc") are not supported yet.
+VALID_MATERIAL_TYPES = ("normal", "pec")
 
 # fmt: off
 material_lib = {
@@ -82,6 +84,6 @@ def material_values(material):
 def inferred_material_type(material):
     """
     Material type a material implies: "pec" for eps_r = inf, else
-    "normal". SIBC is never implied and must be requested explicitly.
+    "normal".
     """
     return "pec" if np.isinf(material_values(material)[0]) else "normal"

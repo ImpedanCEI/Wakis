@@ -39,6 +39,8 @@ from .helpers import (
         # Type and material contradict each other.
         (dict(bg_material="vacuum", bg_material_type="pec"), None, None),
         (dict(bg_material="unknown_material"), None, None),
+        # Surface impedance walls are not supported yet.
+        (dict(bg_material_type="sibc"), None, None),
     ],
 )
 def test_background(grid_background, solver_bg, expected):
@@ -63,6 +65,20 @@ def test_background(grid_background, solver_bg, expected):
     grid, solver = build()
     assert (grid.bg_material_type or "normal") == expected[0]
     assert solver.eps_bg / epsilon_0 == pytest.approx(expected[1])
+
+
+def test_sibc_not_supported(pillbox_stls):
+    """Surface impedance walls are not supported yet: an STL solid typed
+    "sibc" is rejected instead of being treated as PEC."""
+    with pytest.raises(ValueError, match="surface impedance"):
+        GridFIT3D(
+            0, 1, 0, 1, 0, 1, 3, 3, 3,
+            stl_solids={"cavity": pillbox_stls["cavity"]},
+            stl_materials={"cavity": [1.0, 1.0, 5.8e7]},
+            stl_material_types={"cavity": "sibc"},
+            geometry_mode="conformal",
+            verbose=0,
+        )  # fmt: skip
 
 
 def test_conformal_grid_h5_roundtrip(pillbox_stls, tmp_path):

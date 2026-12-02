@@ -124,7 +124,8 @@ class GridFIT3D(PlotMixin):
             {'Solid 1': [eps1, mu1], ...}
         stl_material_types : dict, str, or None, optional
             Material treatment associated with each STL solid. Valid values are
-            "normal", "pec", and "sibc". If None, materials default to "normal".
+            "normal" and "pec" (surface impedance walls are not supported yet).
+            If None, materials default to "normal".
             Existing PEC material definitions are detected automatically for
             backward compatibility.
         stl_rotate : list or dict, optional
@@ -164,12 +165,12 @@ class GridFIT3D(PlotMixin):
             library or [eps_r, mu_r, sigma]. ``SolverFIT3D`` takes it from the
             grid. Default None (vacuum in the solver, unless its ``bg`` is
             given).
-        bg_material_type : {"normal", "pec", "sibc"}, optional
+        bg_material_type : {"normal", "pec"}, optional
             Material treatment of the background, used by the conformal
             geometry to classify interfaces. Inferred from ``bg_material``
             if not given ("pec" for eps_r = inf, else "normal"); "pec"
-            without ``bg_material`` implies a PEC background. SIBC must be
-            requested explicitly. Default None (a normal background).
+            without ``bg_material`` implies a PEC background. Default None
+            (a normal background).
         conformal_stabilization : {None, "area_floor"}, optional
             Treatment of small cut cells at PEC/SIBC walls in conformal mode,
             which otherwise limit the stable time step. Default is None.
@@ -253,7 +254,8 @@ class GridFIT3D(PlotMixin):
             if bg_material_type not in VALID_MATERIAL_TYPES:
                 raise ValueError(
                     f"Unknown background material type {bg_material_type!r}. "
-                    f"Expected one of {VALID_MATERIAL_TYPES}."
+                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
+                    "impedance walls are not supported yet)."
                 )
             if self.bg_material is None and bg_material_type == "pec":
                 self.bg_material = material_values("pec")
@@ -633,9 +635,6 @@ class GridFIT3D(PlotMixin):
 
         Materials default to "normal". Existing PEC definitions are detected
         automatically for backward compatibility.
-
-        Finite conductivity does not imply SIBC. SIBC treatment must always
-        be requested explicitly.
         """
         if self.stl_material_types is None:
             material_types = {}
@@ -683,7 +682,8 @@ class GridFIT3D(PlotMixin):
                 raise ValueError(
                     f"Unknown material type '{material_type}' "
                     f"for STL solid '{key}'. "
-                    f"Expected one of {VALID_MATERIAL_TYPES}."
+                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
+                    "impedance walls are not supported yet)."
                 )
 
         self.stl_material_types = material_types

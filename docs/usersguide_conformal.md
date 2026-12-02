@@ -20,11 +20,11 @@ grid = GridFIT3D(xmin, xmax, ymin, ymax, zmin, zmax,
                 )
 ```
 
-- `stl_material_types` tells the grid which solids are PEC walls; solids with the `'pec'` material are detected automatically. `bg_material` sets the background material on the grid (a material key or `[eps_r, mu_r, sigma]`); `SolverFIT3D` takes it from there and needs no `bg`. Its type is inferred like that of the solids (PEC for `eps_r = inf`); only an SIBC background needs `bg_material_type='sibc'`.
+- `stl_material_types` tells the grid which solids are PEC walls; solids with the `'pec'` material are detected automatically. `bg_material` sets the background material on the grid (a material key or `[eps_r, mu_r, sigma]`); `SolverFIT3D` takes it from there and needs no `bg`. Its type is inferred like that of the solids (PEC for `eps_r = inf`).
 - Very small cut cells at PEC walls lower the stable timestep. `conformal_stabilization='area_floor'` limits this and is recommended whenever PEC walls cut through the cells.
 - Layers thinner than a cell enter the cut edge lengths and the averaged materials along the edges, but the face areas use at most one interface per edge. Such structures and inconsistent STL crossings (e.g. open surfaces) are reported in a warning; `solver.plot_mesh_materials()` shows where they are.
 - `conformal_method` selects how the intersections are computed; the default `'raytracing'` intersects the grid lines exactly with the STL triangles.
-- SIBC is not yet supported in conformal mode.
+- Surface impedance walls (SIBC) are not supported yet: the material types are `'normal'` and `'pec'`.
 
 The notebook `004_Conformal-geometry.ipynb` walks through a complete example and compares it with the staircase geometry.
 
