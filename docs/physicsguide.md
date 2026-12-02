@@ -187,15 +187,17 @@ solver.H[123456]
 # sum or multiply two field objects, keeping the Field
 E_tot = solver_1.E + solver_2.E
 
-# Calculate the energy (T_00)
-T_00 = 0.5*(solver.E.get_abs()**2 + solver.H.get_abs()**2)
+# Calculate electromagnetic energy density in vacuum [J/m³]
+from scipy.constants import epsilon_0, mu_0
+energy_density = 0.5 * (
+    epsilon_0 * solver.E.get_abs()**2 + mu_0 * solver.H.get_abs()**2
+)
 
 # Inspect the 3 components of the field in one line
 solver.J.inspect()
 ```
 
-`get_abs()` averages each component to the cell centres $(x_{i+1/2}, y_{j+1/2}, z_{k+1/2})$ before taking the norm, so `E` and `H` in `T_00` refer to the same points. The centres are midpoints of the primal nodes, so the average of the two neighbouring samples is exact for linear fields and second order for smooth fields, also on non-uniform grids. An index-wise norm would combine components from different edges (E, J) or faces (H), an $O(h)$ error.
-
+`get_abs()` averages each component to the cell centres $(x_{i+1/2}, y_{j+1/2}, z_{k+1/2})$ before taking the norm, so the electric and magnetic contributions to `energy_density` are evaluated at the same points. The centres are midpoints of the primal nodes, so the average of the two neighbouring samples is exact for linear fields and second order for smooth fields, also on non-uniform grids. An index-wise norm would combine components from different edges (E, J) or faces (H), an $O(h)$ error.
 
 This formulation enables stable, explicit time stepping and modular extensions to lossy media, materials, and sources.
 
@@ -203,12 +205,12 @@ This formulation enables stable, explicit time stepping and modular extensions t
 
 Wakis distinguishes between **primal** and **dual** grid geometries as part of its Finite Integration Technique (FIT) formulation. The grid operations are implemented in Wakis' `GridFIT3D` class. Each quantity is mapped to a geometric entity and stored as a sparse diagonal matrix to enable fast, memory-efficient computations:
 
-| Quantity                  | Description                                    |
-|--------------------------|------------------------------------------------|
-| $\mathbf{M}_\varepsilon^{-1}$ | Diagonal matrix of inverse permittivities              |
-| $\mathbf{M}_\mu^{-1}$    | Diagonal matrix of inverse permeabilities      |
-| $\mathbf{M}_\sigma$      | Diagonal matrix of electrical conductivities   |
-| $\mathbf{D}_s$, $\widetilde{\mathbf{D}}_s$, $\mathbf{D}_A$, and $\widetilde{\mathbf{D}}_A$ | Edge lengths and face areas (primal/dual) |
+| Quantity                                                                                   | Description                                  |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| $\mathbf{M}_\varepsilon^{-1}$                                                              | Diagonal matrix of inverse permittivities    |
+| $\mathbf{M}_\mu^{-1}$                                                                      | Diagonal matrix of inverse permeabilities    |
+| $\mathbf{M}_\sigma$                                                                        | Diagonal matrix of electrical conductivities |
+| $\mathbf{D}_s$, $\widetilde{\mathbf{D}}_s$, $\mathbf{D}_A$, and $\widetilde{\mathbf{D}}_A$ | Edge lengths and face areas (primal/dual)    |
 
 To support **anisotropic materials** and **imported geometries**, Wakis stores the raw material data in structured `Field` objects — similar to 3D tensors — where values can be specified independently along the **x, y, and z directions** for each cell.
 
@@ -258,12 +260,12 @@ where $P(u,v)$ is the transverse profile, $G(w,t)$ is the temporal envelope, and
 
 The predefined plane sources use these factors as follows:
 
-| Source | Temporal envelope $G(w,t)$ | Transverse profile $P(u,v)$ | Carrier $C(w,t)$ | Injected fields |
-|---|---|---|---|---|
-| `PlaneWave` | Constant, optionally time limited | Uniform on the selected plane | $\cos(\omega t-kw+\phi)$ | Matched TM fields |
-| `GaussianPacket` | Gaussian | Gaussian | None, $C(t)=1$ | Either $E_x$ or $H_y$ |
-| `WavePacket` | Gaussian | Gaussian | $\cos(\omega t-kw+\phi)$ | Matched TM fields, normal or oblique |
-| `Pulse` | Harris, Gaussian, or rectangular | Defined by the selected indices | None | One selected component of $\mathbf{E}$, $\mathbf{H}$, or $\mathbf{J}$ |
+| Source           | Temporal envelope $G(w,t)$        | Transverse profile $P(u,v)$     | Carrier $C(w,t)$         | Injected fields                                                       |
+| ---------------- | --------------------------------- | ------------------------------- | ------------------------ | --------------------------------------------------------------------- |
+| `PlaneWave`      | Constant, optionally time limited | Uniform on the selected plane   | $\cos(\omega t-kw+\phi)$ | Matched TM fields                                                     |
+| `GaussianPacket` | Gaussian                          | Gaussian                        | None, $C(t)=1$           | Either $E_x$ or $H_y$                                                 |
+| `WavePacket`     | Gaussian                          | Gaussian                        | $\cos(\omega t-kw+\phi)$ | Matched TM fields, normal or oblique                                  |
+| `Pulse`          | Harris, Gaussian, or rectangular  | Defined by the selected indices | None                     | One selected component of $\mathbf{E}$, $\mathbf{H}$, or $\mathbf{J}$ |
 
 For `GaussianPacket`, the value imposed at the plane $z=z_s$ is
 
@@ -508,11 +510,11 @@ Both use one shared **2× reference lattice**: even indices are primal nodes; od
 
 The dual arrays include the domain endpoints. Field samples use their interior entries, `tx[1:-1]`, `ty[1:-1]`, and `tz[1:-1]`:
 
-| Component | Primal: E/J, ε, σ | Dual: H, μ |
-| --- | --- | --- |
-| x | `(tx[1:-1], y, z)` | `(x, ty[1:-1], tz[1:-1])` |
-| y | `(x, ty[1:-1], z)` | `(tx[1:-1], y, tz[1:-1])` |
-| z | `(x, y, tz[1:-1])` | `(tx[1:-1], ty[1:-1], z)` |
+| Component | Primal: E/J, ε, σ  | Dual: H, μ                |
+| --------- | ------------------ | ------------------------- |
+| x         | `(tx[1:-1], y, z)` | `(x, ty[1:-1], tz[1:-1])` |
+| y         | `(x, ty[1:-1], z)` | `(tx[1:-1], y, tz[1:-1])` |
+| z         | `(x, y, tz[1:-1])` | `(tx[1:-1], ty[1:-1], z)` |
 
 Primal and dual refer to the edges carrying E and H; their component coordinates mix the two grids as shown above.
 
@@ -572,9 +574,9 @@ This completion rule is a **Wakis adaptation**. The underlying edge/node
 representation and discrete gradient/curl identities follow
 [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
 
-| STL geometry | Imported material mask |
-| ----- | ---- |
-|  ![](img/STL_solid.png)     |  ![](img/STL_mask.png)    |
+| STL geometry           | Imported material mask |
+| ---------------------- | ---------------------- |
+| ![](img/STL_solid.png) | ![](img/STL_mask.png)  |
 
 Future versions aim to include a more advanced meshing algorithm for improved fidelity near corners and edges.
 
