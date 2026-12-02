@@ -51,6 +51,7 @@ setup(
     install_requires=[
         "numpy",
         "scipy",
+        "matplotlib",
         "pyvista>=0.47.0",
         "h5py",
         "tqdm",
