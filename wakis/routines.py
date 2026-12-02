@@ -76,15 +76,6 @@ class RoutinesMixin:
             Default keyword arguments are provided by
             :meth:`get_plotting_kwargs` for 2D and 3D plots.
 
-        Raises
-        ------
-        ImportError
-            If the hdf5 dependency cannot be imported.
-
-        Dependencies
-        -----------
-        h5py
-
         Notes
         -----
         - First-order extrapolating ABC faces are applied within each field update.
@@ -281,12 +272,6 @@ class RoutinesMixin:
         ------
         AttributeError
             If the Wake object is not provided.
-        ImportError
-            If the hdf5 dependency cannot be imported.
-
-        Dependencies
-        -----------
-        h5py
 
         Notes
         -----

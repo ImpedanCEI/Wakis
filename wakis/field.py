@@ -39,13 +39,14 @@ class Field:
     use_gpu : bool, optional
         If True, use CuPy for GPU arrays. Default is False.
     coordinates : dict, optional
-        Physical sample axes in metres, keyed by component ('x', 'y', 'z'). E.g.:
-        primal_coordinates = {
-            "x": (tx, y, z),  # Ex: x midpoints, y/z nodes
-            "y": (x, ty, z),  # Ey: y midpoints, x/z nodes
-            "z": (x, y, tz),  # Ez: z midpoints, x/y nodes
-        }
+        Physical sample axes in metres, keyed by component ('x', 'y', 'z').
+        For example::
 
+            primal_coordinates = {
+                "x": (tx, y, z),  # Ex: x midpoints, y/z nodes
+                "y": (x, ty, z),  # Ey: y midpoints, x/z nodes
+                "z": (x, y, tz),  # Ez: z midpoints, x/y nodes
+            }
 
     Attributes
     ----------
