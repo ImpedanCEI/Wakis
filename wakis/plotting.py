@@ -1551,7 +1551,7 @@ class PlotMixinSolver:
             return None
 
     def _add_logo_widget(self, pl):
-        """Add packaged logo via importlib.resources (Python 3.9+)."""
+        """Add the packaged logo via importlib.resources."""
         try:
             from importlib import resources
 

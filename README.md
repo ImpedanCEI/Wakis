@@ -57,7 +57,7 @@ Check 🌐📁 [`SWAN_tutorial/`](https://github.com/ImpedanCEI/SWAN_tutorial) f
 Check 🌐📁 [`BE-Seminar-demo/`](https://github.com/ImpedanCEI/BE-Seminar-demo) for a complete live demonstration of Wakis usage.
 
 ## Installation
-Wakis supports `Python 3.9 - 3.14` and can be installed in any `conda` or `venv` environment.
+Wakis supports Python 3.10 through 3.14 and can be installed in a `conda` or `venv` environment.
 
 📖 **For a detailed installation guide (GPU, MPI setup, FAQs), check our [documentation](https://wakis.readthedocs.io/en/latest/installation.html).**
 
