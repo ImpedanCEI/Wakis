@@ -58,7 +58,13 @@ setup(
     ],
     extras_require={
         "gpu": ["cupy"],
-        "all": ["pyvista[jupyter]>=0.47.0", "jupyterlab", "ipympl", "bihc", "iddefix"],
+        "all": [
+            "pyvista[jupyter]>=0.47.0",
+            "jupyterlab",
+            "ipympl",
+            "bihc>=0.2.0",
+            "iddefix>=0.4.0",
+        ],
         "test": ["pytest", "pytest-cov"],
     },
 )

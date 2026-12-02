@@ -10,6 +10,39 @@ from wakis import WakeSolver as wk
 
 
 class TestImpedancesAndWakes:
+    @pytest.mark.parametrize("automatic", [True, False])
+    def test_resonator_fit(self, automatic):
+        """Fit a known resonance and evaluate it through the deprecated wrapper."""
+        iddefix = pytest.importorskip("iddefix", minversion="0.4.0")
+        freq = np.linspace(0.75e9, 1.25e9, 301)
+        impedance = iddefix.Impedances.Resonator_longitudinal_imp(freq, 500, 12, 1e9)
+        wake = wk(save=False, verbose=0)
+        wake.f, wake.Z = freq, impedance
+        wake.s = np.linspace(-0.01, 0.10, 101)
+
+        if automatic:
+            with pytest.warns(DeprecationWarning):
+                bounds = wake.get_SmartBounds(inspect_bounds=False)
+            assert bounds.N_resonators == 1
+            fit_options = {}
+        else:
+            fit_options = {"parameterBounds": [(450, 550), (10, 14), (0.99e9, 1.01e9)]}
+
+        with pytest.warns(DeprecationWarning):
+            wake.get_DEmodel_fitting(maxiter=80, popsize=12, **fit_options)
+        with pytest.warns(DeprecationWarning):
+            fitted_freq, fitted = wake.get_extrapolated_impedance()
+
+        np.testing.assert_array_equal(fitted_freq, freq)
+        assert np.linalg.norm(fitted - impedance) / np.linalg.norm(impedance) < 0.01
+
+        with pytest.warns(DeprecationWarning):
+            s, potential = wake.get_extrapolated_wake(0.2)
+        with pytest.warns(DeprecationWarning):
+            time, function = wake.get_extrapolated_wake_function(0.2)
+        assert s.shape == potential.shape == time.shape == function.shape
+        assert np.all(np.isfinite(potential)) and np.all(np.isfinite(function))
+
     @pytest.mark.parametrize("analytic", [True, False])
     def test_charge_profile_file_units(self, tmp_path, analytic):
         s = np.linspace(-0.04, 0.04, 257)
@@ -64,12 +97,14 @@ class TestImpedancesAndWakes:
         t = np.linspace(0, 100 * 1e-9, 3000)
         wake = A * np.sin(2 * np.pi * fr * t)
 
-        f, Z = wk.calc_impedance_from_wake([t, wake])
-        tt, wwake = wk.calc_wake_from_impedance([f, Z], samples=3000)
-        ff, Zz = wk.calc_impedance_from_wake(
-            [tt, wwake],
-        )
-        ttt, wwwake = wk.calc_wake_from_impedance([ff, Zz], samples=3000)
+        with pytest.warns(DeprecationWarning):
+            f, Z = wk.calc_impedance_from_wake([t, wake])
+        with pytest.warns(DeprecationWarning):
+            tt, wwake = wk.calc_wake_from_impedance([f, Z], samples=3000)
+        with pytest.warns(DeprecationWarning):
+            ff, Zz = wk.calc_impedance_from_wake([tt, wwake])
+        with pytest.warns(DeprecationWarning):
+            _, wwwake = wk.calc_wake_from_impedance([ff, Zz], samples=3000)
 
         assert np.allclose(wake, wwake, atol=1), "1st Transformed wake failed"
         assert np.allclose(wake, wwwake, atol=1), "2nd Transformed wake failed"
@@ -80,11 +115,12 @@ class TestImpedancesAndWakes:
         t = np.linspace(0, 100 * 1e-9, 3000)
         wake = A * np.sin(2 * np.pi * fr * t)
 
-        f, Z = wk.calc_impedance_from_wake([t, wake])
-        tt, wwake = wk.calc_wake_from_impedance([f, Z], samples=3000)
-        ff, Zz = wk.calc_impedance_from_wake(
-            [tt, wwake],
-        )
+        with pytest.warns(DeprecationWarning):
+            f, Z = wk.calc_impedance_from_wake([t, wake])
+        with pytest.warns(DeprecationWarning):
+            tt, wwake = wk.calc_wake_from_impedance([f, Z], samples=3000)
+        with pytest.warns(DeprecationWarning):
+            ff, Zz = wk.calc_impedance_from_wake([tt, wwake])
 
         assert np.allclose(np.max(np.abs(Z)), A, atol=1), (
             "1st Transformed impedance Max. failed"
