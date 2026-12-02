@@ -112,7 +112,6 @@ grid = GridFIT3D(
     stl_rotate=[0, 0, 0],
     stl_translate=[0, 0, 0],
     verbose=1,
-    stl_tol=1e-4,
 )
 
 # ------------ Beam source & Wake ----------------

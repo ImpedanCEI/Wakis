@@ -8,6 +8,40 @@ from scipy.constants import epsilon_0, mu_0
 from wakis import GridFIT3D, SolverFIT3D
 
 
+def test_nonuniform_stl_faces(tmp_path):
+    """Check the default STL classification at staggered points on a nonuniform grid.
+
+    The grid spacing changes at zero, and the PEC cube faces **coincide** with
+    grid planes. The default method "auto" uses signed distance on the
+    nonuniform axes. For each component, compare the physical samples of the
+    primal and dual masks with the analytic cube bounds. The bounds are
+    inclusive so that face, edge, and corner samples belong to the solid.
+    """
+    path = tmp_path / "cube.stl"
+    pv.Cube(bounds=(-0.5, 0.5) * 3).triangulate().save(path)
+    nodes = np.r_[np.arange(-1, 0, 0.125), np.arange(0, 1.0625, 0.0625)]
+    grid = GridFIT3D(
+        x=nodes,
+        y=nodes,
+        z=nodes,
+        stl_solids={"cube": str(path)},
+        stl_materials={"cube": "pec"},
+        verbose=0,
+    )
+
+    for mask, coordinates in (
+        (grid.primal_masks["cube"], grid.primal_coords),
+        (grid.dual_masks["cube"], grid.dual_coords),
+    ):
+        for component, axes in coordinates.items():
+            xyz = np.meshgrid(*axes, indexing="ij", sparse=True)
+            expected = (
+                (abs(xyz[0]) <= 0.5) & (abs(xyz[1]) <= 0.5) & (abs(xyz[2]) <= 0.5)
+            )
+            physical = tuple(slice(0, len(axis)) for axis in axes)
+            np.testing.assert_array_equal(mask.to_matrix(component)[physical], expected)
+
+
 @pytest.mark.parametrize("method", ["legacy", "voxelize_rectilinear"])
 @pytest.mark.parametrize("axis", [0, 1, 2])
 @pytest.mark.parametrize("thin", [False, True])
@@ -112,7 +146,12 @@ def test_grid_h5_roundtrip_with_solid(tmp_path):
 
 @pytest.mark.parametrize(
     "method,nonuniform",
-    [("voxelize_rectilinear", False), ("legacy", False), ("legacy", True)],
+    [
+        ("auto", False),
+        ("voxelize_rectilinear", False),
+        ("legacy", False),
+        ("legacy", True),
+    ],
 )
 def test_staggered_masks(tmp_path, method, nonuniform):
     """Translated solids classify electric and magnetic samples and survive HDF5.
