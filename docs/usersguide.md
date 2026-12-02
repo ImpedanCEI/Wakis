@@ -74,8 +74,12 @@ Choose a **meshing method**:
 - `"legacy"` uses PyVista's signed-distance classifier on uniform or
   nonuniform grids. Use closed STL surfaces with outward-facing triangle
   winding. Samples exactly on the surface are included.
-- `"implicit_distance"` and `"interior_points"` have been removed and raise
-  `NotImplementedError` with a migration message.
+
+```{warning}
+**Removed in v0.9.0.** The `"implicit_distance"` and `"interior_points"` meshing
+methods now raise `NotImplementedError` with a migration message.
+Use `stl_method="auto"` and omit the `stl_tol` argument.
+```
 
 Both methods produce two boolean `Field` objects per solid:
 
@@ -98,10 +102,18 @@ transparent to direct sources. Refine the mesh to resolve their thickness. The d
 it does not alter the masks and is printed when `verbose > 0`. Features
 missed by all samples cannot be detected by this check.
 
+```{warning}
+**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
+STL material allocation uses binary staggered masks.
+```
+
+```{warning}
+**Temporarily unavailable in v0.9.0.** The surface impedance boundary condition (SIBC) is in development.
+Passing `use_sibc=True` raises `NotImplementedError`.
+```
+
 **Current limits:**
 
-- Subpixel smoothing and its `GridFIT3D` configuration options have been removed. Use binary staggered masks; interface averaging is not supported.
-- `use_sibc=True` raises `NotImplementedError`. The old SIBC implementation has been removed.
 - Scalar `grid.grid[key]` labels are no longer generated. Plot masks with `grid.plot_stl_mask()` / `grid.plot_stl_mask_slice()`, or inspect their Fields directly.
 - Recreate grids saved without staggered masks before using STL material allocation.
 

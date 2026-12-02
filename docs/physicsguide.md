@@ -523,7 +523,12 @@ Primal and dual refer to the edges carrying E and H; their component coordinates
 - Inactive terminal planes are false; other boundary samples are classified directly.
 - The solver assigns inverse permittivity/conductivity from primal masks and inverse permeability from dual masks. Later solids overwrite earlier assignments; other samples retain background coefficients.
 
-This is a **staircase point classification**, without interface averaging or conformal boundaries. Subpixel smoothing and SIBC are not supported. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+This is a **staircase point classification**, without interface averaging or conformal boundaries. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+
+```{warning}
+**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
+The current material model samples each staggered field location independently.
+```
 
 **PEC consistency for TF/SF:**
 
@@ -575,8 +580,9 @@ Future versions aim to include a more advanced meshing algorithm for improved fi
 
 ### Surface impedance boundary condition (SIBC)
 
-```{note}
-**Unavailable in v0.9.0:** the previous SIBC implementation and its scalar surface-mask helper have been removed. `use_sibc=True` raises `NotImplementedError`.
+```{warning}
+**Temporarily unavailable in v0.9.0.** The surface impedance boundary condition (SIBC) is in development.
+Passing `use_sibc=True` raises `NotImplementedError`.
 ```
 
 Use **resolved bulk conductivity** for lossy conductors, or **PEC** when the perfect-conductor approximation is appropriate. Bulk simulations must resolve the field penetration into the wall; no surface-impedance model is currently provided.
