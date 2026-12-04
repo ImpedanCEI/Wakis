@@ -10,9 +10,18 @@ import numpy as np
 import pyvista as pv
 from scipy.optimize import least_squares
 
+from .conformal import build_conformal_geometry, check_conformal_method
+from .conformal.intersections import node_region_ids, solid_ids
+from .conformal.stabilization import stabilization_settings
 from .field import Field
 from .logger import Logger
-from .materials import material_colors, material_lib
+from .materials import (
+    VALID_MATERIAL_TYPES,
+    inferred_material_type,
+    material_colors,
+    material_lib,
+    material_values,
+)
 from .plotting import PlotMixinGrid as PlotMixin
 
 try:
@@ -60,9 +69,18 @@ class GridFIT3D(PlotMixin):
         stl_translate=[0.0, 0.0, 0.0],
         stl_scale=1.0,
         stl_colors=None,
+        stl_tol=1e-3,
         stl_method="auto",
+        geometry_mode="staircase",
+        bg_material=None,
+        bg_material_type=None,
+        conformal_stabilization=None,
+        conformal_stabilization_fraction=None,
+        conformal_min_edge_fraction=None,
+        conformal_method="raytracing",
         load_from_h5=None,
         verbose=2,
+        stl_material_types=None,
     ):
         """
         Class holding the grid information and STL importing/handling using PyVista.
@@ -104,6 +122,12 @@ class GridFIT3D(PlotMixin):
         stl_materials : dict, optional
             Material properties associated with STL solids.
             {'Solid 1': [eps1, mu1], ...}
+        stl_material_types : dict, str, or None, optional
+            Material treatment associated with each STL solid. Valid values are
+            "normal" and "pec" (surface impedance walls are not supported yet).
+            If None, materials default to "normal".
+            Existing PEC material definitions are detected automatically for
+            backward compatibility.
         stl_rotate : list or dict, optional
             Angle of rotation to apply to the STL models: [rot_x, rot_y, rot_z].
             If dict, must contain the same keys as stl_solids.
@@ -115,16 +139,61 @@ class GridFIT3D(PlotMixin):
             If dict, must contain the same keys as stl_solids.
         stl_colors : str, list, dict, or None, optional
             Color(s) for STL solids. If None, assigned automatically.
+        stl_tol : float, optional
+            Relative tolerance (fraction of an edge) with which the conformal
+            ray tracing snaps STL crossings to grid nodes. Default is 1e-3.
         stl_method : str, optional
             "auto" (default) uses "voxelize_rectilinear" on uniform grids
             and "legacy" (signed distance) on nonuniform grids. Both sample
             nodes and interval midpoints and store packed Fields in
             primal_masks and dual_masks. Signed distance includes points on
             the surface and assumes closed, outward-oriented STL solids.
+        geometry_mode : str, optional
+            Geometry representation of the STL solids.
+            ``"staircase"`` assigns one material per mesh cell, so curved
+            surfaces are approximated by cell faces.
+            ``"conformal"`` intersects the STL surfaces with the grid edges
+            and faces and uses the cut edge lengths, face areas and
+            effective materials (conformal FIT).
+            Default is ``"staircase"``.
         load_from_h5 : str, optional
             Load grid from an h5 file previously saved with `save_to_h5`.
         verbose : int or bool, optional
             Enable verbose output on the terminal. Use `verbose=2` for more detail.
+        bg_material : str or sequence, optional
+            Background material around the STL solids: a key of the material
+            library or [eps_r, mu_r, sigma]. ``SolverFIT3D`` takes it from the
+            grid. Default None (vacuum in the solver, unless its ``bg`` is
+            given).
+        bg_material_type : {"normal", "pec"}, optional
+            Material treatment of the background, used by the conformal
+            geometry to classify interfaces. Inferred from ``bg_material``
+            if not given ("pec" for eps_r = inf, else "normal"); "pec"
+            without ``bg_material`` implies a PEC background. Default None
+            (a normal background).
+        conformal_stabilization : {None, "area_floor"}, optional
+            Treatment of small cut cells at PEC/SIBC walls in conformal mode,
+            which otherwise limit the stable time step. Default is None.
+
+            ``"area_floor"``: the geometry is kept. In the time-stepping
+            metric, primal faces cut by a conductor use at least
+            ``conformal_stabilization_fraction`` as area fraction (a
+            simplified form of the area limitation of Benkler et al. 2006,
+            see the physics guide), and edges with an active fraction below
+            ``conformal_min_edge_fraction`` are treated as inside the
+            conductor. Without the edge elimination, raised areas next to
+            nearly covered edges create spurious low-frequency modes.
+        conformal_stabilization_fraction : float, optional
+            Area floor: minimum area fraction of conductor-cut faces,
+            0 < value <= 1. Default is 0.1.
+        conformal_min_edge_fraction : float, optional
+            Area floor only: conductor-cut edges with a smaller active
+            fraction are eliminated (E set to zero), 0 <= value < 0.5.
+            Default (None) uses the area floor value.
+        conformal_method : {"raytracing"}, optional
+            Backend computing the STL intersections in conformal mode.
+            ``"raytracing"`` intersects the grid lines exactly with the STL
+            triangles. Default is ``"raytracing"``.
 
         Attributes
         ----------
@@ -171,6 +240,72 @@ class GridFIT3D(PlotMixin):
         self.logger = Logger()
         self.verbose = verbose
         self.use_mpi = use_mpi
+
+        self.geometry_mode = geometry_mode.lower()
+
+        if self.geometry_mode not in ("staircase", "conformal"):
+            raise ValueError("[!] geometry_mode must be 'staircase' or 'conformal'.")
+
+        self.bg_material = None if bg_material is None else material_values(bg_material)
+        if bg_material_type is not None:
+            if not isinstance(bg_material_type, str):
+                raise TypeError("bg_material_type must be None or a string.")
+            bg_material_type = bg_material_type.lower()
+            if bg_material_type not in VALID_MATERIAL_TYPES:
+                raise ValueError(
+                    f"Unknown background material type {bg_material_type!r}. "
+                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
+                    "impedance walls are not supported yet)."
+                )
+            if self.bg_material is None and bg_material_type == "pec":
+                self.bg_material = material_values("pec")
+        elif self.bg_material is not None:
+            bg_material_type = inferred_material_type(self.bg_material)
+        # The conformal cuts are traced with this type: a PEC type needs a
+        # PEC material (eps_r = inf) and vice versa.
+        if self.bg_material is not None and (bg_material_type == "pec") != bool(
+            np.isinf(self.bg_material[0])
+        ):
+            raise ValueError(
+                f"bg_material_type={bg_material_type!r} does not match "
+                f"bg_material={bg_material!r}: a PEC background needs both."
+            )
+        self.bg_material_type = bg_material_type
+
+        (
+            self.conformal_stabilization,
+            self.conformal_area_floor,
+            self.conformal_min_edge_fraction,
+        ) = stabilization_settings(
+            conformal_stabilization,
+            conformal_stabilization_fraction,
+            conformal_min_edge_fraction,
+        )
+        self.conformal_method = check_conformal_method(conformal_method)
+
+        # Sparse cut data from the conformal backend (see
+        # conformal/intersections.py): the edge and face fractions the
+        # physics reads, the represented crossings (if the backend has
+        # them) and its geometry diagnostics.
+        self.edge_fractions = {}
+        self.face_fractions = {}
+        self.edge_intersections = {}
+        self.conformal_diagnostics = {}
+
+        # Point-based STL masks on the primal and dual grids
+        self.primal_node_masks = {}
+        self.dual_node_masks = {}
+
+        # Unique region IDs on primal and dual grid points.
+        # Region 0 is always the background.
+        self.region_ids = {
+            "primal": None,
+            "dual": None,
+        }
+
+        self.region_id_to_key = {0: None}
+        self.region_key_to_id = {}
+        self.region_material_types = {}
 
         # Grid data
         # generate from file
@@ -239,11 +374,26 @@ class GridFIT3D(PlotMixin):
         # stl info
         self.stl_solids = stl_solids
         self.stl_materials = stl_materials
+        self.stl_material_types = stl_material_types
         self.stl_rotate = stl_rotate
         self.stl_translate = stl_translate
         self.stl_scale = stl_scale
         self.stl_colors = stl_colors
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.bg_material is not None:
+            self.update_logger(["bg_material"])
+        if self.geometry_mode == "conformal":
+            self.update_logger(
+                [
+                    "geometry_mode",
+                    "stl_material_types",
+                    "bg_material_type",
+                    "conformal_method",
+                    "conformal_stabilization",
+                    "conformal_area_floor",
+                    "conformal_min_edge_fraction",
+                ]
+            )
         if stl_rotate != [0.0, 0.0, 0.0]:
             self.update_logger(["stl_rotate"])
         if stl_translate != [0.0, 0.0, 0.0]:
@@ -300,6 +450,7 @@ class GridFIT3D(PlotMixin):
         # STL import and mask generation
         if verbose:
             print("Importing STL solids...")
+        self.stl_tol = stl_tol
         self.stl_method = stl_method
         self.primal_masks = {}
         self.dual_masks = {}
@@ -460,14 +611,82 @@ class GridFIT3D(PlotMixin):
                 use_mpi=False,
                 stl_solids=self.stl_solids,
                 stl_materials=self.stl_materials,
+                stl_material_types=self.stl_material_types,
                 stl_scale=self.stl_scale,
                 stl_rotate=self.stl_rotate,
                 stl_translate=self.stl_translate,
                 stl_colors=self.stl_colors,
                 verbose=self.verbose,
+                stl_tol=self.stl_tol,
+                geometry_mode=self.geometry_mode,
                 stl_method=self.stl_method,
+                bg_material=self.bg_material,
+                bg_material_type=self.bg_material_type,
+                conformal_stabilization=self.conformal_stabilization,
+                conformal_stabilization_fraction=self.conformal_area_floor,
+                conformal_min_edge_fraction=self.conformal_min_edge_fraction,
+                conformal_method=self.conformal_method,
             )
         return _grid
+
+    def _prepare_stl_material_types(self):
+        """
+        Prepare and validate material treatment types for all STL solids.
+
+        Materials default to "normal". Existing PEC definitions are detected
+        automatically for backward compatibility.
+        """
+        if self.stl_material_types is None:
+            material_types = {}
+
+        elif isinstance(self.stl_material_types, str):
+            material_types = {
+                key: self.stl_material_types.lower() for key in self.stl_solids
+            }
+
+        elif isinstance(self.stl_material_types, dict):
+            unknown_keys = set(self.stl_material_types) - set(self.stl_solids)
+
+            if unknown_keys:
+                raise ValueError(
+                    "stl_material_types contains unknown STL solids: "
+                    f"{sorted(unknown_keys)}"
+                )
+
+            material_types = {}
+
+            for key, material_type in self.stl_material_types.items():
+                if not isinstance(material_type, str):
+                    raise TypeError(
+                        "Each value in stl_material_types must be a string."
+                    )
+
+                material_types[key] = material_type.lower()
+
+        else:
+            raise TypeError(
+                "stl_material_types must be None, a string, or a dictionary."
+            )
+
+        # Fill missing entries.
+        for key in self.stl_solids:
+            if key in material_types:
+                continue
+
+            # Preserve existing PEC definitions.
+            material_types[key] = inferred_material_type(self.stl_materials[key])
+
+        # Validate final material types.
+        for key, material_type in material_types.items():
+            if material_type not in VALID_MATERIAL_TYPES:
+                raise ValueError(
+                    f"Unknown material type '{material_type}' "
+                    f"for STL solid '{key}'. "
+                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
+                    "impedance walls are not supported yet)."
+                )
+
+        self.stl_material_types = material_types
 
     def _prepare_stl_dicts(self):
         """
@@ -533,6 +752,14 @@ class GridFIT3D(PlotMixin):
                 raise Exception(
                     "Attribute `stl_materials` must contain a string or a dictionary"
                 )
+
+        self._prepare_stl_material_types()
+        (
+            self.region_id_to_key,
+            self.region_key_to_id,
+            self.region_material_types,
+        ) = solid_ids(self.stl_solids, self.stl_material_types, self.bg_material_type)
+
         # Material library lookup and conversion to [eps, mu, sigma] format
         for key in self.stl_solids.keys():
             if type(self.stl_materials[key]) is str:
@@ -670,7 +897,17 @@ class GridFIT3D(PlotMixin):
             dual_mask.to_matrix("z")[:-1, :-1, :] = mask[1::2, 1::2, ::2]
             self.dual_masks[key] = dual_mask
 
-            self._check_thin_features(key, mask)
+            if self.geometry_mode == "conformal":
+                # The conformal node masks lie on the same lattice: primal
+                # nodes at even indices; dual points are the cell centres (odd
+                # indices) and their projections onto the domain faces.
+                self.primal_node_masks[key] = mask[::2, ::2, ::2].astype(bool)
+                dual_index = [np.r_[0, 1 : n - 1 : 2, n - 1] for n in mask.shape]
+                self.dual_node_masks[key] = mask[np.ix_(*dual_index)].astype(bool)
+            else:
+                # Conformal grids report thin features from the exact STL
+                # crossings instead (_warn_interface_diagnostics).
+                self._check_thin_features(key, mask)
 
             solid_mask = primal_mask.array
             del mask, classified_grid
@@ -685,6 +922,21 @@ class GridFIT3D(PlotMixin):
                 print(
                     f"    * STL solid {key}: {np.sum(solid_mask)} samples marked inside the solid."
                 )
+
+        if self.geometry_mode == "conformal":
+            self.region_ids = node_region_ids(self)
+            (
+                self.edge_fractions,
+                self.edge_intersections,
+                self.face_fractions,
+                self.conformal_diagnostics,
+            ) = build_conformal_geometry(self)
+
+    def _get_grid_coordinates(self, grid_type):
+        """Node coordinates of the primal or dual grid."""
+        if grid_type == "primal":
+            return self.x, self.y, self.z
+        return self.tx, self.ty, self.tz
 
     def _check_thin_features(self, key, mask):
         """Report under-resolved solid features sampled only at edge midpoints."""
@@ -1053,10 +1305,41 @@ class GridFIT3D(PlotMixin):
             hf.create_dataset("y", data=np.array(self.y))
             hf.create_dataset("z", data=np.array(self.z))
 
+            # Geometry-pipeline metadata
+            hf.attrs["geometry_mode"] = self.geometry_mode
+
+            if hasattr(self, "stl_method"):
+                hf.attrs["stl_method"] = self.stl_method
+
+            if hasattr(self, "stl_tol"):
+                hf.attrs["stl_tol"] = self.stl_tol
+
+            # The small-cut-cell treatment changes the solver metrics, so a
+            # reloaded grid must reproduce it.
+            hf.attrs["conformal_stabilization"] = self.conformal_stabilization
+            hf.attrs["conformal_area_floor"] = self.conformal_area_floor
+            hf.attrs["conformal_min_edge_fraction"] = self.conformal_min_edge_fraction
+            hf.attrs["conformal_method"] = self.conformal_method
+            if self.bg_material_type is not None:
+                hf.attrs["bg_material_type"] = self.bg_material_type
+            if self.bg_material is not None:
+                hf.attrs["bg_material"] = self.bg_material
+
+            # Preserve STL ordering explicitly because it defines region
+            # priority in overlapping solids.
+            hf.create_dataset(
+                "stl_key_order",
+                data=np.asarray(
+                    list(self.stl_solids or {}),
+                    dtype="S",
+                ),
+            )
+
             # Save stl_ variables as groups
             for attr in [
                 "stl_solids",
                 "stl_materials",
+                "stl_material_types",
                 "stl_colors",
                 "stl_scale",
                 "stl_rotate",
@@ -1084,11 +1367,25 @@ class GridFIT3D(PlotMixin):
                         "grid_" + key, data=np.asarray(self.grid.cell_data[key])
                     )
 
+                # Conformal node masks (primal and dual grid points)
+                if key in self.primal_node_masks:
+                    hf.create_dataset(
+                        "grid_primal_nodes_" + key,
+                        data=np.asarray(self.primal_node_masks[key], dtype=bool),
+                    )
+
+                if key in self.dual_node_masks:
+                    hf.create_dataset(
+                        "grid_dual_nodes_" + key,
+                        data=np.asarray(self.dual_node_masks[key], dtype=bool),
+                    )
+
     def load_from_h5(self, filename):
         """
         Load grid axis arrays and STL metadata from an HDF5 file.
 
-        Restore primal node arrays and current-format STL masks. Dual
+        Restore primal node arrays, current-format STL masks, the background
+        material type and the conformal small-cut-cell treatment. Dual
         coordinates and all FIT metrics are recomputed from the node arrays.
         Packed electric masks are restored when present; older files leave
         primal_masks empty without querying the original STL files.
@@ -1105,13 +1402,82 @@ class GridFIT3D(PlotMixin):
             print("Loading grid from HDF5 file:", filename)
 
         with h5py.File(filename, "r") as hf:
-            # reconstruct stl dicts
+            # ----------------------------------------------------------
+            # Grid coordinates
+            # ----------------------------------------------------------
             self.x = hf["x"][()]
             self.y = hf["y"][()]
             self.z = hf["z"][()]
             self.Nx, self.Ny, self.Nz = len(self.x), len(self.y), len(self.z)
 
-            # Load stl_ variables from groups
+            # ----------------------------------------------------------
+            # Geometry-pipeline metadata
+            # ----------------------------------------------------------
+            # Grids saved before conformal support have no geometry_mode
+            # attribute and are staircase grids.
+            geometry_mode = hf.attrs.get("geometry_mode", "staircase")
+
+            if isinstance(geometry_mode, bytes):
+                geometry_mode = geometry_mode.decode()
+
+            self.geometry_mode = str(geometry_mode).lower()
+
+            if self.geometry_mode not in ("staircase", "conformal"):
+                raise ValueError(
+                    f"Invalid geometry_mode stored in HDF5 file: {self.geometry_mode}"
+                )
+
+            if "stl_method" in hf.attrs:
+                stl_method = hf.attrs["stl_method"]
+
+                if isinstance(stl_method, bytes):
+                    stl_method = stl_method.decode()
+
+                self.stl_method = str(stl_method)
+
+            # Older files (and upstream since #130) do not store stl_tol.
+            self.stl_tol = float(hf.attrs.get("stl_tol", 1e-3))
+
+            if "conformal_stabilization" in hf.attrs:
+                (
+                    self.conformal_stabilization,
+                    self.conformal_area_floor,
+                    self.conformal_min_edge_fraction,
+                ) = stabilization_settings(
+                    str(hf.attrs["conformal_stabilization"]),
+                    float(hf.attrs["conformal_area_floor"]),
+                    float(hf.attrs["conformal_min_edge_fraction"]),
+                )
+
+            if "bg_material_type" in hf.attrs:
+                self.bg_material_type = str(hf.attrs["bg_material_type"])
+            if "bg_material" in hf.attrs:
+                self.bg_material = [float(v) for v in hf.attrs["bg_material"]]
+
+            # Grids saved before the backends were selectable used ray tracing.
+            self.conformal_method = check_conformal_method(
+                hf.attrs.get("conformal_method", "raytracing")
+            )
+
+            # ----------------------------------------------------------
+            # Preserve STL ordering
+            # ----------------------------------------------------------
+            if "stl_key_order" in hf:
+                stl_key_order = []
+
+                for value in hf["stl_key_order"][()]:
+                    if isinstance(value, bytes):
+                        value = value.decode()
+
+                    stl_key_order.append(str(value))
+
+            else:
+                # Backward compatibility with old files.
+                stl_key_order = list(hf["stl_solids"].keys())
+
+            # ----------------------------------------------------------
+            # STL dictionaries
+            # ----------------------------------------------------------
             for attr in [
                 "stl_solids",
                 "stl_materials",
@@ -1122,13 +1488,56 @@ class GridFIT3D(PlotMixin):
             ]:
                 dct = {}
                 grp = hf[attr]
-                for key in grp.keys():
+
+                for key in stl_key_order:
+                    if key not in grp:
+                        continue
+
                     val = grp[key][()]
-                    # Decode bytes to string if needed
+
                     if isinstance(val, bytes):
                         val = val.decode()
+
                     dct[key] = val
-                setattr(self, attr, dct)
+
+                setattr(
+                    self,
+                    attr,
+                    dct,
+                )
+
+            # ----------------------------------------------------------
+            # Material treatment types
+            # ----------------------------------------------------------
+            if "stl_material_types" in hf:
+                self.stl_material_types = {}
+
+                grp = hf["stl_material_types"]
+
+                for key in stl_key_order:
+                    if key not in grp:
+                        continue
+
+                    value = grp[key][()]
+
+                    if isinstance(value, bytes):
+                        value = value.decode()
+
+                    self.stl_material_types[key] = str(value)
+
+            else:
+                # Old files did not contain explicit treatment types.
+                self.stl_material_types = None
+
+            # Fill missing types and validate the resulting dictionary.
+            self._prepare_stl_material_types()
+            (
+                self.region_id_to_key,
+                self.region_key_to_id,
+                self.region_material_types,
+            ) = solid_ids(
+                self.stl_solids, self.stl_material_types, self.bg_material_type
+            )
 
         # recompute dx, dy, dz
         self.dx = np.diff(self.x)
@@ -1183,6 +1592,45 @@ class GridFIT3D(PlotMixin):
                     material_mask.fromarray(mask)
                     getattr(self, name)[key] = material_mask
 
+            # Conformal node masks (only written in conformal mode).
+            for key in self.stl_solids.keys():
+                for name, masks, shape in (
+                    (
+                        "grid_primal_nodes_",
+                        self.primal_node_masks,
+                        (len(self.x), len(self.y), len(self.z)),
+                    ),
+                    (
+                        "grid_dual_nodes_",
+                        self.dual_node_masks,
+                        (len(self.tx), len(self.ty), len(self.tz)),
+                    ),
+                ):
+                    if name + key not in hf:
+                        continue
+                    node_mask = np.asarray(hf[name + key][()], dtype=bool)
+                    if node_mask.shape != shape:
+                        raise ValueError(
+                            f"Node mask '{name + key}' has shape "
+                            f"{node_mask.shape}; the current grid requires "
+                            f"{shape}. Recreate and save the grid with the "
+                            "current Wakis version."
+                        )
+                    masks[key] = node_mask
+
+            if (
+                self.geometry_mode == "conformal"
+                and all(key in self.primal_node_masks for key in self.stl_solids)
+                and all(key in self.dual_node_masks for key in self.stl_solids)
+            ):
+                self.region_ids = node_region_ids(self)
+                (
+                    self.edge_fractions,
+                    self.edge_intersections,
+                    self.face_fractions,
+                    self.conformal_diagnostics,
+                ) = build_conformal_geometry(self)
+
         # add verbosity
         if self.verbose > 1:
             print(f"Loaded grid with {self.Nx * self.Ny * self.Nz} mesh cells:")
@@ -1206,6 +1654,8 @@ class GridFIT3D(PlotMixin):
         self.update_logger(["Nx", "Ny", "Nz", "dx", "dy", "dz"])
         self.update_logger(["xmin", "xmax", "ymin", "ymax", "zmin", "zmax"])
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.bg_material is not None:
+            self.update_logger(["bg_material"])
         if self.stl_rotate != [0.0, 0.0, 0.0]:
             self.update_logger(["stl_rotate"])
         if self.stl_translate != [0.0, 0.0, 0.0]:

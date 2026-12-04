@@ -14,9 +14,16 @@ from scipy.sparse import csc_matrix as sparse_mat
 from scipy.sparse import diags, hstack, vstack
 
 from .boundaries import BCsMixin
+from .conformal.materials import conformal_materials, region_material_table
+from .conformal.metrics import conductor_cuts, cut_metrics
+from .conformal.stabilization import (
+    area_floor,
+    eliminate_small_edges,
+    select_small_edges,
+)
 from .field import Field
 from .logger import Logger
-from .materials import material_lib
+from .materials import material_values
 from .plotting import PlotMixinSolver as PlotMixin
 from .routines import RoutinesMixin
 
@@ -59,7 +66,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         sigma_factor=1,
         pml_exp=4,
         source_type="direct",
-        bg=[1.0, 1.0, 0.0],
+        bg=None,
         verbose=2,
     ):
         """
@@ -120,10 +127,13 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             Exponent for CPML conductivity profile.
         source_type : str, optional
             Type of source injection: 'direct', or 'tfsf' for 'Total-Field/Scattered-Field'.
-        bg : sequence or str, optional
+        bg : sequence or str or None, optional
             Background material [eps_r, mu_r, sigma] or a material key from
-            the library. If a sigma value is provided conductivity handling is
-            enabled.
+            the library. None (default) takes the background of the grid
+            (``GridFIT3D(bg_material=...)``), vacuum if the grid has none. If
+            both are given they must agree, and on a conformal grid ``bg``
+            must match the background type its cuts were traced with. A
+            sigma > 0 enables conductivity handling.
         verbose : int or bool, optional
             Verbosity flag for initialization messages.
 
@@ -203,7 +213,35 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.iA = grid.iA
         self.tL = grid.tL.copy()  # will change with periodic BCs
         self.itA = grid.itA.copy()  # will change with periodic BCs
-        self.background = bg
+        # Background material, normally from the grid; ``background`` keeps
+        # the form it was given in (as logged), the values follow from it.
+        if bg is None:
+            self.background = grid.bg_material or [1.0, 1.0, 0.0]
+        else:
+            self.background = bg
+            if grid.bg_material is not None and material_values(bg) != grid.bg_material:
+                raise ValueError(
+                    f"The background is given to GridFIT3D (bg_material="
+                    f"{grid.bg_material!r}) and to SolverFIT3D (bg={bg!r}) with "
+                    "different values; set it on the grid only."
+                )
+            # The conformal cuts were traced with the grid's background type.
+            grid_type = grid.bg_material_type or "normal"
+            if grid.geometry_mode == "conformal" and (grid_type == "pec") != bool(
+                np.isinf(material_values(bg)[0])
+            ):
+                raise ValueError(
+                    f"The conformal grid traced its cuts with a {grid_type!r} "
+                    f"background, but SolverFIT3D got bg={bg!r}. Set the "
+                    "background on the grid: GridFIT3D(bg_material=...)."
+                )
+
+        # Small-cut-cell treatment chosen in GridFIT3D (area floor case).
+        self.conformal_area_floor = grid.conformal_area_floor
+        self.conformal_min_edge_fraction = grid.conformal_min_edge_fraction
+
+        self.region_material_types = self.grid.region_material_types
+
         self.Nx = self.grid.Nx
         self.Ny = self.grid.Ny
         self.Nz = self.grid.Nz
@@ -212,6 +250,34 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.dx, self.dy, self.dz = self.grid.dx, self.grid.dy, self.grid.dz
         self.x, self.y, self.z = self.grid.x, self.grid.y, self.grid.z
         self.tx, self.ty, self.tz = self.grid.tx, self.grid.ty, self.grid.tz
+
+        # Conformal PEC/SIBC cuts modify only the primal metrics (edge
+        # lengths L and face areas A), as in Dey-Mittra-type schemes. The
+        # dual metrics tL and itA keep their full grid values: cutting them
+        # as well removes the conductor volume twice, which lowers the
+        # stable time step and the accuracy.
+        self.area_floored_faces = None
+
+        # The cut-cell data exists once the grid has traced its STL solids.
+        conformal = (
+            self.grid.geometry_mode == "conformal"
+            and "primal" in self.grid.edge_fractions
+        )
+        if use_stl and conformal:
+            # From here on, self.L and self.iA are the cut primal metrics.
+            edge, edge_fraction, face, face_fraction, _ = conductor_cuts(self.grid)
+            face_fraction, floored = area_floor(
+                face_fraction, self.conformal_area_floor
+            )
+            self.L, self.iA = cut_metrics(
+                self.grid, self.L, self.iA, edge, edge_fraction, face, face_fraction
+            )
+            self.area_floored_faces = face[floored]
+            self._small_cut_edges = select_small_edges(
+                edge, edge_fraction, self.conformal_min_edge_fraction
+            )
+            self.n_area_floored = len(self.area_floored_faces)
+
         self.update_logger(["grid", "background"])
 
         # Wake computation
@@ -335,23 +401,10 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         # Materials
         if verbose:
             print("Adding material tensors...")
-        if type(bg) is str:
-            bg = material_lib[bg.lower()]
-
-        if len(bg) == 3 and bg[2] > 0.0:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                bg[2],
-            )
-            if not bg == [1.0, 1.0, 0.0]:
-                self.use_conductivity = True
-        else:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                0.0,
-            )
+        eps_r, mu_r, sigma = material_values(self.background)
+        self.eps_bg, self.mu_bg, self.sigma_bg = eps_r * eps_0, mu_r * mu_0, sigma
+        if sigma > 0.0:
+            self.use_conductivity = True
 
         self.ieps = Field(
             self.Nx,
@@ -446,7 +499,9 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
 
             self.tau = (1 / self.ieps.toarray()[mask]) / self.sigma.toarray()[mask]
 
-            if self.dt > self.tau.min():
+            # No active DOF may carry sigma, e.g. when a lossy solid is
+            # smaller than the mesh resolution.
+            if self.tau.size and self.dt > self.tau.min():
                 self.dt = self.tau.min()
 
         if self.verbose > 1:
@@ -721,7 +776,199 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.itDaiDepsDstC = self.iDeps * self.itDa * self.C.transpose() * self.tDs
         self.step_0 = False
 
+    def compute_stable_timestep(self, n_report=10, tol=1e-6, verbose=True):
+        """
+        Compute the exact maximal stable time step of the leapfrog update.
+
+        The explicit FIT update
+
+            H^{n+1/2} = H^{n-1/2} - dt * iDa iDmu C Ds e^n
+            e^{n+1}   = e^n + dt * iDeps itDa C^T tDs H^{n+1/2}
+
+        is stable if dt < 2 / omega_max, where omega_max^2 is the largest
+        eigenvalue of Meps^-1 C^T Mnu C with the diagonal matrices
+
+            Meps^-1 = Ds iDeps itDa,     Mnu = tDs iDmu iDa.
+
+        The eigenvalue is computed from the symmetric form
+        S = Meps^-1/2 C^T Mnu C Meps^-1/2, using the operators of the
+        current solver (including boundary conditions, conformal metrics
+        and materials). Losses (sigma) and CPML terms are not included.
+
+        Parameters
+        ----------
+        n_report : int, optional
+            Number of electric and magnetic DOFs reported in which the
+            limiting (fastest) mode is concentrated.
+        tol : float, optional
+            Relative tolerance of the eigenvalue solver.
+        verbose : bool, optional
+            Print a short summary.
+
+        Returns
+        -------
+        dict
+            ``dt_max``, ``omega_max``, ``dt`` (current solver time step),
+            ``dt_ratio`` (dt / dt_max, must be < 1), ``dt_cfl`` (standard
+            CFL limit of the uncut grid), ``stable`` and the lists
+            ``top_E`` / ``top_H`` with (component, (i, j, k), energy share).
+
+        Raises
+        ------
+        NotImplementedError
+            With MPI: each rank holds only its slab of the operators. The
+            limit is a property of the mesh, not of the domain decomposition,
+            so compute it with a serial solver on the same grid.
+        RuntimeError
+            After time stepping, which releases the operators to save memory.
+        """
+        from scipy.sparse.linalg import eigsh
+
+        if self.use_mpi:
+            raise NotImplementedError(
+                "compute_stable_timestep needs the operators of the whole domain; "
+                "compute it with a serial solver (use_mpi=False) on the same grid."
+            )
+        if not hasattr(self, "C"):
+            raise RuntimeError(
+                "compute_stable_timestep must be called before time stepping: the "
+                "operators are released after the first step to save memory."
+            )
+
+        def _diag(matrix):
+            values = matrix.diagonal()
+            if hasattr(values, "get"):  # cupy array
+                values = values.get()
+            return np.asarray(values, dtype=float)
+
+        inv_meps = _diag(self.Ds) * _diag(self.iDeps) * _diag(self.itDa)
+        m_nu = _diag(self.tDs) * _diag(self.iDmu) * _diag(self.iDa)
+
+        if np.any(~np.isfinite(inv_meps)) or np.any(~np.isfinite(m_nu)):
+            raise RuntimeError("Non-finite metric/material entries.")
+
+        C = self.C.tocsr().astype(float)
+        sqrt_inv_meps = np.sqrt(np.clip(inv_meps, 0.0, None))
+
+        D = diags(sqrt_inv_meps)
+        S = (D @ C.transpose() @ diags(m_nu) @ C @ D).tocsr()
+
+        eigenvalues, vectors = eigsh(S, k=1, which="LA", tol=tol)
+        lambda_max = float(eigenvalues[0])
+        u = vectors[:, 0]
+
+        omega_max = np.sqrt(lambda_max)
+        dt_max = 2.0 / omega_max
+
+        dt_cfl = 1.0 / (
+            c_light
+            * np.sqrt(
+                1 / np.min(self.grid.dx) ** 2
+                + 1 / np.min(self.grid.dy) ** 2
+                + 1 / np.min(self.grid.dz) ** 2
+            )
+        )
+
+        # Energy shares of the limiting mode on electric and magnetic DOFs.
+        share_E = u**2
+        h = np.sqrt(m_nu) * (C @ (sqrt_inv_meps * u))
+        share_H = h**2 / max(lambda_max, np.finfo(float).tiny)
+
+        def _locate(flat):
+            component, rest = divmod(int(flat), self.N)
+            i = rest % self.Nx
+            j = (rest // self.Nx) % self.Ny
+            k = rest // (self.Nx * self.Ny)
+            return "xyz"[component], (i, j, k)
+
+        def _top(shares):
+            order = np.argsort(shares)[::-1][:n_report]
+            return [(*_locate(r), float(shares[r])) for r in order]
+
+        dt = float(self.dt)
+
+        result = {
+            "dt_max": dt_max,
+            "omega_max": omega_max,
+            "dt": dt,
+            "dt_ratio": dt / dt_max,
+            "dt_cfl": dt_cfl,
+            "stable": dt < dt_max,
+            "top_E": _top(share_E),
+            "top_H": _top(share_H),
+        }
+
+        if verbose:
+            print(
+                f"Stable time step: dt_max = {dt_max:.4e} s "
+                f"({dt_max / dt_cfl:.3f} x uncut CFL limit), "
+                f"solver dt = {dt:.4e} s, dt/dt_max = {dt / dt_max:.3f} "
+                f"-> {'stable' if dt < dt_max else 'UNSTABLE'}"
+            )
+
+        return result
+
     def _apply_stl_materials(self):
+        """Assign STL materials using the selected geometry representation."""
+
+        if self.grid.geometry_mode == "staircase":
+            self._apply_stl_materials_staircase()
+
+        elif self.grid.geometry_mode == "conformal":
+            self._apply_stl_materials_conformal()
+
+    def _apply_stl_materials_conformal(self):
+        """
+        Assign STL materials from the conformal geometry
+        (``conformal.materials.conformal_materials``), then remove nearly covered
+        conductor-cut edges of the area floor.
+        """
+        self.stl_solids = self.grid.stl_solids
+        self.stl_materials = self.grid.stl_materials
+        self.stl_colors = self.grid.stl_colors
+
+        for key in self.stl_solids.keys():
+            eps = self.stl_materials[key][0] * eps_0
+            sigma = self.stl_materials[key][2]
+
+            # PEC and SIBC walls are conductors in the volumetric assignment:
+            # their DOFs are eliminated, so their conductivity never enters
+            # the field update.
+            if self.region_material_types[self.grid.region_key_to_id[key]] != "normal":
+                continue
+
+            if sigma > 0.0:
+                self.use_conductivity = True
+
+                if sigma > 10 * eps / eps_0:
+                    print(
+                        f"[!] Warning: High conductivity sigma={sigma} S/m "
+                        f"for solid '{key}' with low permittivity "
+                        f"epsilon_r={eps / eps_0} will considerably reduce "
+                        f"the maximal stable timestep."
+                    )
+
+        self.region_material_properties = region_material_table(
+            self.grid, self.eps_bg / eps_0, self.mu_bg / mu_0, self.sigma_bg
+        )
+        materials = conformal_materials(self.grid, self.region_material_properties)
+        for direction in ("x", "y", "z"):
+            setattr(
+                self.ieps,
+                f"field_{direction}",
+                1.0 / (materials["eps_r"][direction] * eps_0),
+            )
+            setattr(
+                self.imu,
+                f"field_{direction}",
+                1.0 / (materials["mu_r"][direction] * mu_0),
+            )
+            setattr(self.sigma, f"field_{direction}", materials["sigma"][direction])
+
+        self.eliminated_edges = eliminate_small_edges(self.ieps, self._small_cut_edges)
+        self.n_edges_eliminated = len(self.eliminated_edges)
+
+    def _apply_stl_materials_staircase(self):
         """Assign material coefficients from primal and dual staggered masks.
 
         Solid order determines overlap precedence: later solids overwrite
