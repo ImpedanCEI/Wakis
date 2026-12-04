@@ -10,6 +10,53 @@ The guide will go into detailed step-by-step on how to write the simulation scri
 :depth: 3
 ```
 
+## ⏩ Quick start
+
+This is the pillbox example from the README. Run it in a writable directory with Wakis 0.9.0 installed. It generates `cavity.stl` and saves field snapshots and wake results in `quickstart/`.
+
+```python
+import matplotlib.pyplot as plt
+import pyvista as pv
+
+import wakis
+
+# Generate the vacuum beam pipe and chamber.
+axis = (0, 0, 1)
+pipe = pv.Cylinder(direction=axis, radius=0.10, height=0.90, resolution=48)
+chamber = pv.Cylinder(direction=axis, radius=0.20, height=0.40, resolution=48)
+cavity = pipe.triangulate().clean() | chamber.triangulate().clean()
+cavity.clean(tolerance=1e-7).save("cavity.stl")
+
+grid = wakis.GridFIT3D(
+    -0.25, 0.25,  # x bounds [m]
+    -0.25, 0.25,  # y bounds [m]
+    -0.40, 0.40,  # z bounds [m]
+    Nx=33, Ny=33, Nz=51,
+    stl_solids={"cavity": "cavity.stl"},
+    stl_materials={"cavity": "vacuum"},
+)
+wake = wakis.WakeSolver(q=1e-9, sigmaz=0.1, results_folder="quickstart/")
+
+# Surround the vacuum cavity with lossy material and use PEC outer faces.
+walls = ["pec"] * 3
+solver = wakis.SolverFIT3D(
+    grid, wake, bc_low=walls, bc_high=walls,
+    bg=[30.0, 1.0, 30.0],  # Relative permittivity, relative permeability, conductivity [S/m]
+)
+solver.wakesolve(wakelength=0.5)
+
+plt.figure("Longitudinal wake potential")
+plt.plot(wake.s, wake.WP)
+plt.xlabel("Distance behind the bunch [m]")
+plt.ylabel("Wake potential [V/pC]")
+
+plt.figure("Longitudinal impedance magnitude")
+plt.plot(wake.f, abs(wake.Z))
+plt.xlabel("Frequency [Hz]")
+plt.ylabel("Impedance magnitude [Ω]")
+plt.show()
+```
+
 ## 🪜 Simulation step-by-step
 ### Import modules
 
@@ -45,21 +92,15 @@ from wakis.sources import Beam
 
 `wakis` is a numerical electromagnetic solver that uses the Finite Integration Technique. The grid used is a structured grid composed by rectangular cells. The simulation domain is a rectangular box that will be broken into cells where the electromagnetic fields will be computed. Notice that all the input parameters for Wakis must be in SI Base Units.
 
-#### Number of mesh cells
+#### Grid resolution
 
- In every `wakis` simulation example, the script starts specifying the number of mesh cells per direction the user wants to use:
+The pillbox example uses the same grid as the README quick start. Set the number of stored nodes in each direction:
 
 ```python
-# ---------- Domain setup ---------
-# Number of mesh cells
-Nx = 50
-Ny = 50
-Nz = 100
+Nx, Ny, Nz = 33, 33, 51
 ```
 
-```{note}
-Note that the number of cells will heavily affect the simulation time (in particular, the timestep due to CFL condition), and also the memory requirements.
-```
+A finer grid increases memory use and typically requires a smaller timestep.
 
 ### `STL` geometry importing
 
@@ -74,8 +115,12 @@ Choose a **meshing method**:
 - `"legacy"` uses PyVista's signed-distance classifier on uniform or
   nonuniform grids. Use closed STL surfaces with outward-facing triangle
   winding. Samples exactly on the surface are included.
-- `"implicit_distance"` and `"interior_points"` have been removed and raise
-  `NotImplementedError` with a migration message.
+
+```{warning}
+**Removed in v0.9.0.** The `"implicit_distance"` and `"interior_points"` meshing
+methods now raise `NotImplementedError` with a migration message.
+Use `stl_method="auto"` and omit the `stl_tol` argument.
+```
 
 Both methods produce two boolean `Field` objects per solid:
 
@@ -98,10 +143,18 @@ transparent to direct sources. Refine the mesh to resolve their thickness. The d
 it does not alter the masks and is printed when `verbose > 0`. Features
 missed by all samples cannot be detected by this check.
 
+```{warning}
+**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
+STL material allocation uses binary staggered masks.
+```
+
+```{warning}
+**Temporarily unavailable in v0.9.0.** The surface impedance boundary condition (SIBC) is in development.
+Passing `use_sibc=True` raises `NotImplementedError`.
+```
+
 **Current limits:**
 
-- Subpixel smoothing and its `GridFIT3D` configuration options have been removed. Use binary staggered masks; interface averaging is not supported.
-- `use_sibc=True` raises `NotImplementedError`. The old SIBC implementation has been removed.
 - Scalar `grid.grid[key]` labels are no longer generated. Plot masks with `grid.plot_stl_mask()` / `grid.plot_stl_mask_slice()`, or inspect their Fields directly.
 - Recreate grids saved without staggered masks before using STL material allocation.
 
@@ -120,23 +173,18 @@ geometry.plot() # add pyvista **kwargs to make a fancier plot
 ```
 ![geometry plot example using a few pyvista **kwargs](img/geometry_plot.png)
 
-Some [example `.stl` files](https://github.com/ImpedanCEI/wakis/tree/main/notebooks/data) are available in the GitHub repository for the `notebooks/` and `examples` folders. However, `PyVista` allows to generate importable geometry really easy through Constructive Solid Geometry (CSG). CSG is a modeling technique where complex geometries are built by combining simple primitives (like cubes, spheres, cylinders, cones) using Boolean operations: Union (+) combines two solids, Intersection (*) keeps only the overlapping volume or Difference (−): subtracts one solid from another. An example on how to generate a pillbox cavity using CSG is shown bellow:
+Some [example `.stl` files](https://github.com/ImpedanCEI/wakis/tree/main/notebooks/data) are available in the GitHub repository for the `notebooks/` and `examples` folders. However, `PyVista` allows to generate importable geometry really easy through Constructive Solid Geometry (CSG). CSG is a modeling technique where complex geometries are built by combining simple primitives (like cubes, spheres, cylinders, cones) using Boolean operations: Union (+) combines two solids, Intersection (*) keeps only the overlapping volume or Difference (−): subtracts one solid from another.
 
+An example on how to generate a pillbox cavity using CSG is shown bellow:
+
+```python
+pipe = pv.Cylinder(direction=(0, 0, 1), radius=0.10, height=0.90, resolution=48)
+chamber = pv.Cylinder(direction=(0, 0, 1), radius=0.20, height=0.40, resolution=48)
+cavity = pipe.triangulate().clean() | chamber.triangulate().clean()
+cavity.clean(tolerance=1e-7).save("cavity.stl")
+
+stl_solids = {"cavity": "cavity.stl"}
 ```
-import pyvista as pv
-
-# create 2 cylinders oriented in the z-direction
-pipe = pv.Cylinder(direction=(0,0,1.), radius=0.12, height=1)
-cavity = pv.Cylinder(direction=(0,0,1.), radius=0.5, height=0.3)
-
-# combine them and plot
-surf = pipe + cavity
-surf.plot()
-
-# save
-surf.save('geometry.stl', binary=False)
-```
-
 
 ```{seealso}
 Check [PyVista's documentation](https://docs.pyvista.org/version/stable/user-guide/simple.html#plotting) for more advanced 3d plotting
@@ -149,18 +197,24 @@ Each `stl` solid can be associated with a material by indicating `[eps, mu, cond
 
 ```python
 # Indicate relative permittivity, relative permeability and conductivity [S/m]
-# [eps_r, mu_r, conductivity]
-# or the material name from the library:
-stl_materials = {'cavity': 'vacuum', 'shell': 'pec'}
+stl_materials = {"cavity": [30, 1.0, 30]} # [eps_r, mu_r, conductivity in S/m]
+stl_materials = {"cavity": "vacuum"} # or the material name from the library
 ```
 
+For the imported two-solid example, add a material entry for `shell`.
+
 ### Defining the `grid` object
-After this, the user needs to indicate the domain bounds to simulate, in [m]. They can be calculated from the imported geometry or just hardcoded with `float` values:
+The pillbox example uses explicit domain bounds in metres. The pipe caps lie outside the domain:
 
 ``` python
-# Domain bounds
+# Domain bounds from solids
 geometry = pv.read(stl_shell) + pv.read(stl_cavity)
 xmin, xmax, ymin, ymax, zmin, zmax = geometry.bounds
+
+# Or explicit bounds
+xmin, xmax = -0.25, 0.25
+ymin, ymax = -0.25, 0.25
+zmin, zmax = -0.40, 0.40
 ```
 
 Finally, we can build our simulation grid using `GridFIT3D` class including all the information above:
@@ -185,15 +239,14 @@ Optionally, the `grid` of the simulation can be inspected interactively in 3D (t
 
 ```python
 grid.inspect(
-    add_stl=['cavity', 'shell'],
+    add_stl=['cavity'],
     stl_opacity=0.5,
-    stl_colors=['blue', 'red'],
 )
 ```
 
  ![Gif showing how the grid.inspect() method works](img/grid_inspect.gif)
 
-The grid coordinates and cell sizes are available as attributes. For example, `grid.dx` contains the cell widths in $x$, while `grid.Nx * grid.Ny * grid.Nz` gives the total cell count.
+The grid coordinates and cell sizes are available as attributes. For example, `grid.dx` contains the cell widths in $x$, and the total physical cell count is `(Nx - 1) * (Ny - 1) * (Nz - 1)`.
 
 ```{tip}
 Thanks to a fully exposed python API, all (relevant) class attributes can be checked by typing the class instance (e.g., `grid` or `solver`) followed a dot `.` and the name of the attribute.
@@ -213,11 +266,12 @@ solver = SolverFIT3D(
     cfln=0.5,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
-    bg='vacuum',
+    bg=[30.0, 1.0, 30.0],  # Relative permittivity, relative permeability, conductivity [S/m]
 )
 
 ```
+
+The solver applies STL materials automatically when the grid contains STL solids. Pass `use_stl=False` to skip STL material assignment. The pillbox example uses vacuum inside the STL and a lossy background outside it.
 
 #### Simulation timestep
 The solver calculates `solver.dt` from the smallest cell width in each direction and the CFL number. Conductivity can impose a smaller timestep. To specify a timestep explicitly, pass `dt=...` when constructing `SolverFIT3D`.
@@ -328,18 +382,20 @@ For a standalone Field, pass `coordinates=grid.primal_coords` or `coordinates=gr
 **`inspect()` and `inspect3D()`** use physical coordinates when available and hide inactive terminal storage. Without coordinates, they use indices or the supplied grid geometry.
 
 - **2D orientation:** the first letter of `plane` is horizontal and the second is vertical. For example, `"XY"` and `"YX"` give different orientations. Physical `position` selects the nearest sample in Matplotlib.
-- **3D components:** use an individual component or `field="all"` for separate panels. PyVista clipping uses physical positions when coordinates or grid geometry are available.
+- **3D components:** use an individual component or `field="all"` for separate panels. Pass `clim=(low, high)` to fix the colour scale. PyVista clipping uses physical positions when coordinates or grid geometry are available.
 - **STL overlays:** pass `grid` to PyVista. `inspect()` draws slice outlines; `inspect3D()` draws surfaces in `grid.stl_colors` with silhouettes. Set `stl_opacity` (default `0.2`) for surface transparency.
 - **Matplotlib:** supports nonuniform 2D coordinates and 3D voxels, without STL overlays. Use PyVista for large 3D meshes.
+
+In scripts, `solver.plot3D()` and `solver.plot3DonSTL()` open an interactive window and wait for you to close it. Pass `off_screen=True` to save a PNG instead.
 
 **STL mask plots** select one component and either grid:
 
 ```python
 # Occupied voxels with the matching STL overlay and a clipping box.
-grid.plot_stl_mask("pipe", component="x", grid_type="primal", add_stl=True)
+grid.plot_stl_mask("cavity", component="x", grid_type="primal", add_stl=True)
 
 # A flat 2D mask plane with a physical-position slider and STL outline.
-grid.plot_stl_mask_slice("pipe", component="z", grid_type="dual", plane="XZ")
+grid.plot_stl_mask_slice("cavity", component="z", grid_type="dual", plane="XZ")
 ```
 
 Both default to `component="x"` and `grid_type="primal"`. The 3D plot starts with all occupied voxels visible; resize or move its axis-aligned box to retain voxels whose centres are inside. Display voxels surround the component samples and end at the domain boundaries. **Use the slice plot for large grids:** it builds only one 2D plane; the 3D plot extracts all occupied voxels. Neither changes the stored masks or `grid.grid` data.
@@ -348,7 +404,7 @@ The old `plot_stl_mask(clip_plane=...)` option raises `NotImplementedError`.
 Remove that argument to use interactive box clipping, or use
 `plot_stl_mask_slice()` for a 2D view.
 
-**Magnitude plots remain approximate:** `field="abs"` uses the existing index-wise norm on the x-component display axes. Interpolation to common locations is tracked in [issue #116](https://github.com/ImpedanCEI/Wakis/issues/116).
+With `field="abs"`, both `inspect()` and `inspect3D()` use `get_abs()` to compute the magnitude at physical cell centres when the field has coordinates. For fields without coordinates, they use the index-wise norm.
 
 ### Running a simulation
 
@@ -428,48 +484,45 @@ These effects can be characterized through the beam coupling impedance in the fr
 ```python
 wake = WakeSolver(
     q=1e-9,              # total beam charge [C]
-    sigmaz=0.02,         # longitudinal beam size [m]
+    sigmaz=0.1,          # RMS bunch length [m]
     beta=1.0,
-    xsource=0.0,
+    xsource=0.0,         # beam source displacement
     ysource=0.0,
-    xtest=0.0,
+    xtest=0.0,           # test particle / integration displacement
     ytest=0.0,
-    skip_cells=10,
     save=True,
-    results_folder='results/',
+    results_folder='quickstart/',
 )
 ```
 
 As can be deduced from the instantiation, the `wake` object contains the information of the beam source. When `wake` is passed to the `solver` object, a `Beam` source will be automatically added using `wake` attributes.
 
-```{tip}
-The `skip_cells` parameter excludes the specified number of cells at each end of the wake integration path. For example, `skip_cells=10` can avoid perturbations near the beam injection or reflections from the domain boundaries. The older `add_space` argument to `wakesolve` remains available for compatibility.
-```
+* The RMS bunch length `sigmaz` sets the default upper frequency for the impedance calculation, $f_{\max}=\beta c/(3\sigma_z)$. With `sigmaz=0.1` m and `beta=1`, this is about 1 GHz. Set `fmax` in `WakeSolver` to override the default.
 
-The beam and test positions snap to the nearest primal x/y nodes. Longitudinal
-`Jz` and `Ez` samples lie at the midpoints of the physical z-edges. In the saved
-HDF5 file, `z` holds these midpoints and `dz` their integration lengths.
-The domain boundaries are recovered from the end midpoints and half-lengths.
-When reading this file, `WakeSolver.zf` holds the saved field positions;
-`WakeSolver.z` optionally supplies full-domain coordinates to define the beam's
-flight-time reference. Supply `z` explicitly for a field monitor covering only
-part of the longitudinal domain. `skip_cells` trims the integration path without
-changing that reference.
-`Ez` snapshots use
-`t=n*dt`; optional `Jz` snapshots use `t=(n+1/2)*dt`. Transverse wakes require
-neighboring x/y nodes around the selected test position.
+* Wakis places the beam and test paths on the nearest primal grid nodes in $x$ and $y$. **Dipolar impedance** can be obtained by moving the beam off-axis with `xsource` and `ysource`. **Quadrupolar impedance** can be computed by displacing the test path `xtest`, `ytest`.
+
+* Use `skip_cells` to trim the wake integration near the domain ends. For example, `skip_cells=10` excludes ten cells from each end while keeping the same beam flight-time reference. `wakesolve()` also accepts the older `add_space` argument.
 
 ### Running a wakefield simulation
 A wakefield simulation can be run using `solver.wakesolve()`. It advances the electromagnetic fields until the requested `wakelength` is reached, saves the longitudinal electric field to the wake solver's `Ez_file`, and computes wake potentials and impedances. Reset the fields if reusing the solver from the preceding examples:
 
 ```python
+# Plotting parameters
+plot_kwargs = solver.get_plotting_kwargs("plot2D")
+plot_kwargs.update(add_patch="cavity", title="quickstart/Ez")
+
+# Run the wakefield simulations with plots
 solver.reset_fields()
 solver.wakesolve(
-    wakelength=1.0,  # simulated wake length [m]
+    wakelength=0.5,  # Simulated wake length [m]
     wake=wake,
-    plot=False,
+    plot=True,
+    plot_every=25,
+    plot_func=solver.plot2D,
+    **plot_kwargs,
 )
 ```
+
 ### Recomputing some magnitudes
 Once the simulation is finished and the data is safely stored in the HDF5 file, any result of wake potential and/or impedance can be re-computed and optimized. For instance, the longitudinal or transverse impedance can be recomputed using a higher number of samples or a different maximum frequency:
 
@@ -482,347 +535,116 @@ plt.plot(wake.f, np.abs(wake.Z))  #plot absolute
 
 # re-calculate transverse impedance from the wake.WPx and WPy result
 wake.calc_trans_Z(samples=10001, fmax=2e9)
-plt.plot(wake.f, np.abs(wake.Zx)) #plot absolute of Zx
-plt.plot(wake.f, np.abs(wake.Zy)) #plot absolute of Zy
+plt.plot(wake.fx, np.abs(wake.Zx)) #plot absolute of Zx
+plt.plot(wake.fy, np.abs(wake.Zy)) #plot absolute of Zy
 ```
 
-## 📈 Extrapolate a partially decayed wake with [`IDDEFIX`](https://github.com/ImpedanCEI/IDDEFIX)
-IDDEFIX is a physics-informed evolutionary optimization framework that fits a resonator-based model (parameterized by R, f, Q) to wakefield simulation data. It leverages Differential Evolution to optimize these parameters, enabling efficient classification and extrapolation of electromagnetic wakefield behavior. This allows for reduced simulation time while maintaining long-term accuracy, akin to time-series forecasting in machine learning. Developed by Sebastien Joly and Malthe Raschke, it is part of the Wakis ecosystem of python packages developed at CERN, and available in the [ImpedanCEI](https://github.com/ImpedanCEI/) organization.
+* **Reading saved fields.** with `WakeSolverread_Ez()`. The HDF5 datasets `z` and `dz` store the longitudinal edge midpoints and lengths. `Ez` snapshots are recorded at $t=n\Delta t$, and optional `Jz` snapshots at $t=(n+\tfrac12)\Delta t$. `WakeSolver.zf` contains the saved sample positions. If a field monitor covered only part of the domain, set `WakeSolver.z` to the full-domain coordinates before recomputing the wake so Wakis can use the correct beam flight time.
 
-```{seealso}
-Specific documentation for [`IDDEFIX`](https://github.com/ImpedanCEI/IDDEFIX) is available at [http://iddefix.readthedocs.io/](http://iddefix.readthedocs.io/)
+## 📈 Extrapolate a partially decayed wake with IDDEFIX
+
+Fit a broadband resonator model to a simulated impedance with [IDDEFIX](https://github.com/ImpedanCEI/IDDEFIX). Install IDDEFIX 0.4.0 or newer, or install Wakis with the `all` extra.
+
+```{note}
+**Deprecated in Wakis v0.9.0.** The `WakeSolver` methods `get_SmartBounds()`, `get_DEmodel_fitting()`, and the three `get_extrapolated_*` methods remain callable. Use IDDEFIX directly for new fits. When maintaining an existing wrapper call, specify `fres_bounds` in multiples of the estimated resonance half-width.
 ```
 
-### Import simulation results
-This example assumes a separate 30 m wake run was saved to `results_wl30/`. Import IDDEFIX and load those Wakis results:
+This example fits the longitudinal impedance from a saved `wakesolve()` run with `compute_plane="both"` and a relativistic bunch ($\beta=1$). Replace `sigmaz` and `wake_length` with the RMS bunch length and simulated wake length from your run.
+
 ```python
-import wakis
+import numpy as np
+from scipy.constants import c
+
 import iddefix
+import wakis
 
-# Load partially decayed wake results
-wake30 = wakis.WakeSolver()
-wake30.load_results('results_wl30/')
-wake_length = 30  # [m]
+saved_wake = wakis.WakeSolver(sigmaz=0.1, save=False)
+saved_wake.load_results("results_wl30/")
 
-# Plot imported results
-fig, ax = plt.subplots()
-ax.plot(wake30.s, wake30.WP, c='tab:red', label='Wake length = 30 m')
-ax.set_xlabel('s [m]')
+model = iddefix.EvolutionaryAlgorithm(
+    saved_wake.f,
+    saved_wake.Z,
+    plane="longitudinal",
+    wake_length=30.0,  # simulated wake length [m]
+    sigma=saved_wake.sigmaz / c,
+)
+model.estimate_bounds(show_inspect=False)
+model.run_differential_evolution()
+model.run_minimization_algorithm()
 ```
 
-One can recompute impedance from the partially decayed wakes using `iddefix.compute_fft()` and `compute_deconvolution()` routines. Note that `Wakis` simulations compute the **Wake potential**, since the excitation is not a delta but a distributed current source (gaussian bunch). Therefore, to get the impedance, a deconvolution is needed:
-```python
-fig, ax = plt.subplots()
-
-# Plot wakis impedance
-ax.plot(wake30.f, np.abs(wake30.Z), c='k', lw=2, label='Impedance from Wakis')
-
-# Plot iddefix FFT and deconvolution results
-f, WP_fft = iddefix.compute_fft(wake30.s/c_light, wake30.WP*1e12/c_light, fmax=1.5e9)
-ax.plot(f, np.abs(WP_fft), c='tab:red', alpha=0.7, label='Impedance from FFT')
-f, Z = iddefix.compute_deconvolution(wake30.s/c_light, wake30.WP*1e12/c_light, fmax=1.5e9, sigma=10e-2/c_light)
-ax.plot(f, np.abs(Z), c='tab:green', alpha=0.7, label='Impedance from deconvolution')
-ax.set_xlabel('frequency [Hz]')
-ax.legend()
-```
-
-### Parameter bounds determination
-To estimate the parameter bounds of the resonators in the impedance data, one can use the `SmartBoundDetermination` class:
-```python
-# Compute impedance through deconvolution
-# To improve algorithm speed and convergence, it is advised to keep the data to about 1000 samples
-f,Z = iddefix.compute_deconvolution(wake30.s/c_light, wake30.WP*1e12/c_light, samples=1000, fmax=1.2e9, sigma=10e-2/c_light)
-Z *= -1.0 # longitudinal impedance normalization
-
-# Control the heigths to be passed to the peak finder routine
-heights = np.zeros_like(Z)
-heights[:] = 450
-heights[np.logical_and(f>0.70e9,f<0.8e9)] = 3000
-
-bounds = iddefix.SmartBoundDetermination(f, np.real(Z),
-                                        Rs_bounds=[0.8, 10],    # bound multipliers for peak Rs
-                                        Q_bounds=[0.5, 5],      # bound multipliers for estimated Q
-                                        fres_bounds=[-0.01e9, +0.01e9]) # bound margins for estimated fres
-
-bounds.find(minimum_peak_height=heights, distance=10 )
-bounds.inspect()        # plot the found peaks and estimated Q
-bounds.to_table()       # print as a table the estimated bounds
-```
-
-### Run differential evolution (DE) and minimization
-Now it is time to pass the data to the `EvolutionaryAlgorithm` class. The available fit founctions use the Broadband Resonator Formalism, and the evolutionary algorithm find the list of parameters (Rs, Q, fr) that better describe the impedance. To run the Differential Evolution algorithm, follow:
-```python
-DE_model = iddefix.EvolutionaryAlgorithm(f,
-                                         Z.real,
-                                         N_resonators=bounds.N_resonators,
-                                         parameterBounds=bounds.parameterBounds,
-                                         plane='longitudinal',
-                                         fitFunction='impedance',
-                                         wake_length=wake_length, # in [m]
-                                         objectiveFunction=iddefix.ObjectiveFunctions.sumOfSquaredErrorReal
-                                         )
-
-# Run the differential evolution
-DE_model.run_differential_evolution(maxiter=30000,
-                                    popsize=150,
-                                    tol=0.001,
-                                    mutation=(0.3, 0.8),
-                                    crossover_rate=0.5)
-print(DE_model.warning)
-```
-
-Additionally, we can ran a second-step optimization using the Nelder-Mead minimization for local refinement:
-```python
-DE_model.run_minimization_algorithm()
-```
-
-### Asses the DE fitting
-To asses the fitting, one can compare the partially decayed with the analytically fitted one:
-```python
-#%matplotlib ipympl
-
-# Retrieve partially decayed wake portential (30 m)
-WP_pd = DE_model.get_wake_potential(wake30.s/c_light)
-
-# Retreieve partially decayed  fittted impedance
-f_pd = np.linspace(0, 1.2e9, 10000)
-Z_pd = DE_model.get_impedance_from_fitFunction(f_pd, use_minimization=False)  # use only evolutionary parameters
-Z_pd_min = DE_model.get_impedance_from_fitFunction(f_pd, use_minimization=True) # use minimization parameters
-
-# Plot comparison
-fig1, ax = plt.subplots(1,2, figsize=[12,4], dpi=150)
-ax[0].plot(wake30.s, wake30.WP, c='k', alpha=0.8,label='Wakis wl=30 m')
-ax[0].plot(wake30.s, -WP_pd*1e-12, c='tab:red', lw=1.5, label='iddefix')
-ax[0].set_xlabel('s [m]')
-ax[0].set_ylabel('Longitudinal wake potential [V/pC]', color='tab:red')
-ax[0].legend()
-
-#ax[1].plot(wake30.f*1e-9, np.abs(wake30.Z), c='k', label='Wakis wl=30 m')
-ax[1].plot(wake30.f*1e-9, np.real(wake30.Z), ls='-', c='k', lw=1.5, label=' Wakis wl=30 m Real')
-#ax[1].plot(wake30.f*1e-9, np.imag(wake30.Z), ls=':', c='k', lw=1.5, label='Imag')
-
-ax[1].plot(f_pd*1e-9, np.real(Z_pd), ls='-', c='tab:blue', alpha=0.8, lw=1.5, label='DE wl=30 m Real')
-#ax[1].plot(f_pd*1e-9, np.imag(Z_pd), ls=':', c='tab:blue', alpha=0.6, lw=1.5, label='DE Imag')
-
-ax[1].plot(f_pd*1e-9, np.real(Z_pd_min), ls='-', c='tab:red', alpha=0.6, lw=1.5, label='DE+min wl=30 m Real')
-#ax[1].plot(f_pd*1e-9, np.imag(Z_pd_min), ls=':', c='tab:red', alpha=0.6, lw=1.5, label='DE+min Imag')
-
-ax[1].set_xlabel('f [GHz]')
-ax[1].set_ylabel('Longitudinal impedance [Ω]', color='tab:blue')
-ax[1].legend()
-
-fig1.tight_layout()
-```
-
-### Fully decayed impedance
-Once the fitting is satisfactory, the fully decayed impedance can be computed via de Broadband resonator formalism using the (Rs, Q, fr) parameters fitted with the differential evolution:
+Pass the simulation length to `get_impedance()` to compare the fitted finite-length impedance with the simulated spectrum. Omit it to evaluate the fully decayed model. For the longitudinal Gaussian wake potential, multiply the IDDEFIX result by $-10^{-12}$ to use Wakis's sign convention and convert V/C to V/pC.
 
 ```python
-# Fully decayed wake, wakelength 1000 m
-t_fd = np.linspace(wake30.s[0]/c_light, 1000/c_light, 10000)
-WP_fd = DE_model.get_wake_potential(t_fd, sigma=1e-2/c_light)
+impedance_finite = model.get_impedance(saved_wake.f, wake_length=30.0)
+impedance_full = model.get_impedance(saved_wake.f)
 
-# Fully decayed wake, wakelength inf m
-f_fd = np.linspace(0, 1.5e9, 10000)
-Z_fd = DE_model.get_impedance(f_fd)
-
-# Plot
-fig1, ax = plt.subplots(1,2, figsize=[12,4], dpi=150)
-ax[0].plot(t_fd*c_light, WP_fd*1e-12*c_light, c='tab:red', lw=1.5, label='iddefix')
-ax[0].set_xlabel('s [m]')
-ax[0].set_ylabel('Longitudinal wake potential [V/pC]', color='tab:red')
-ax[0].legend()
-
-ax[1].plot(f_fd*1e-9, np.abs(Z_fd), c='tab:blue', alpha=0.8, lw=2, label='Fully decayed, Abs')
-ax[1].plot(f_fd*1e-9, np.real(Z_fd), ls='--', c='tab:blue', lw=1.5, label='Fully decayed, Real')
-ax[1].plot(f_fd*1e-9, np.imag(Z_fd), ls=':', c='tab:blue', lw=1.5, label='Fully decayed, Imag')
-ax[1].set_xlabel('f [GHz]')
-ax[1].set_ylabel('Longitudinal impedance [Ω]', color='tab:blue')
-ax[1].legend()
-
-fig1.tight_layout()
+s = np.linspace(saved_wake.s[0], 100.0, 10001)  # extrapolation distance [m]
+wake_potential = -1e-12 * model.get_wake_potential(s / c)  #[V/pC]
 ```
 
-## 🧮 Compute non-equidistant Fourier Transforms with [`neffint`](https://github.com/ImpedanCEI/neffint)
-Neffint is an acronym for Non-equidistant Filon Fourier integration. This is a python package for computing Fourier integrals using a method based on Filon's rule with non-equidistant grid spacing. Developed by Eskil Vik and Nicolas Mounet, it is part of the Wakis ecosystem of python packages developed at CERN, and available in the [ImpedanCEI](https://github.com/ImpedanCEI/) organization.
+See the [IDDEFIX user guide](https://iddefix.readthedocs.io/) for peak selection, optimizer settings, and fitting wake data directly.
 
-`neffint` has been integrated in `IDDEFIX` as an alternative method to compute Fourier Transforms:
-```python
-time, wake_function = iddefix.compute_ineffint(wake30.f, wake30.Z,
-                                 times=np.linspace(1e-11, 50e-9, 1000), #avoid starting at zero
-                                 plane='longitudinal',
-                                 adaptative=True, # refines the sampling, but can be slow/unstable
-                                 )
+## 🧮 Convert between wake functions and impedances
 
-frequency, wake_spectrum = iddefix.compute_neffint(
-                                 wake30.s / c_light, wake30.WP * 1e12 / c_light,
-                                 frequencies=np.linspace(0, 5e9, 1000),
-                                 plane='longitudinal',
-                                 adaptative=True, # refines the sampling, but can be slow/unstable
-                                 )
+Use IDDEFIX for standalone transforms. A **wake function** is the response to a point charge. The **wake potential** `wake.WP` from `wakesolve()` is the response to a finite bunch, so recovering the impedance from it requires dividing out the bunch spectrum. The examples below use longitudinal data.
+
+```{note}
+**Deprecated in Wakis v0.9.0.** `WakeSolver.calc_wake_from_impedance()` and `WakeSolver.calc_impedance_from_wake()` remain callable. IDDEFIX uses its own transform normalization and sample grids. Review units, sign conventions, and the time or frequency grid when migrating.
 ```
 
-```{seealso}
-Check out `IDDEFIX`'s [test_001](https://github.com/ImpedanCEI/IDDEFIX/blob/main/tests/001_test_fft.py) for a comparison of all the different FFT methods available
-```
-
-## 🌡️ Estimate the beam induced heating of the simulated impedance with [`BIHC`](https://github.com/ImpedanCEI/BIHC)
-Beam Induced Heating Computation (BIHC) tool is a package that allows the estimation of the dissipated power due to the passage of a particle beam inside an accelerator component. The dissipated power value depends on the characteristics of the particle beam (**beam spectrum and intensity**) and on the characteristics of the consdiered accelerator component (**beam-coupling impedance**). BIHC helps generating different beam filling schemes, bunch profiles, bunch intensities, and load machine parameters for the different accelerators at CERN.
-
-```{seealso}
-Specific documentation for [`BIHC`](https://github.com/ImpedanCEI/BIHC) is available at [https://bihc.readthedocs.io/](https://bihc.readthedocs.io/)
-```
-
-### Generate beam parameters
-To generate the beam spectrum, we need the filling scheme used in the machine, containing the number and spacing between bunches. An example of a CERN LHC filling scheme is given bellow:
+* **Impedance to wake function**: `compute_ineffint()` uses [Neffint](https://github.com/ImpedanCEI/neffint) to evaluate a point-charge wake function in V/C on the requested time grid. Pass the complex impedance in ohms and its frequency grid in Hz. Use Neffint 1.2.0 or newer to include $t=0$. The wake is reconstructed from the available frequency band.
 
 ```python
-def fillingSchemeLHC(ninj, ntrain=5, nbunches=36):
-    '''
-    Returns the filling scheme for the LHC
-    using the standard pattern
+import iddefix
+import numpy as np
+from scipy.constants import c
 
-    Parameters
-    ----------
-    ninj: number of injections (batches)
-    '''
-
-    # Define filling scheme: parameters
-    #ninj = 11 # Defining number of injections
-    nslots = 3564 # Defining total number of slots for LHC
-    #ntrain = 5 # Defining the number of trains
-    #nbunches = 36 # Defining a number of bunchs e.g. 18, 36, 72..
-    batchS = 7 # Batch spacing in 25 ns slots
-    injspacing = 37 # Injection spacing in 25 ns slots
-
-    # Defining the trains as lists of True/Falses
-    bt = [True]*nbunches
-    st = [False]*batchS
-    stt = [False]*injspacing
-    sc = [False]*(nslots-(ntrain*nbunches*ninj+((ntrain-1)*(batchS)*ninj)+((1)*injspacing*(ninj))))
-    an1 = bt+ st +bt+ st+ bt+ st+ bt+ stt
-    an = an1 * ninj + sc # This is the final true false sequence that is the beam distribution
-
-    return an
+times, wake_function = iddefix.compute_ineffint(
+    wake.f,
+    wake.Z,
+    times=np.linspace(0.0, 50e-9, 10000),  # [s]
+    plane="longitudinal",
+    adaptative=False,
+)
 ```
-With this information, we can use `BIHC` to fill the `Beam` class:
+
+* **Wake function to impedance**: Use `compute_fft()` with uniformly spaced time samples. Divide the wake function in V/C by $c$ because IDDEFIX's FFT includes a spatial step in its normalization.
+
+```python
+frequency, impedance = iddefix.compute_fft(times, wake_function / c)
+```
+
+* **Gaussian wake potential to impedance**: For a relativistic Gaussian bunch ($\beta=1$), `s / c` gives the time relative to the bunch centre, and `sigmaz / c` gives the RMS duration. Convert `wake.WP` from V/pC to V/C and reverse its sign to match the IDDEFIX convention. The time grid should cover the bunch on both sides of its centre. Limit the frequency band to where the bunch spectrum is appreciable, since deconvolution amplifies noise where that spectrum is small.
+
+```python
+frequency, impedance = iddefix.compute_deconvolution(
+    wake.s / c,
+    -wake.WP * 1e12 / c,
+    sigma=wake.sigmaz / c,
+)
+```
+
+To recompute impedance using the charge distribution stored by Wakis, see [Recomputing some magnitudes](#recomputing-some-magnitudes).
+
+## 🌡️ Estimate beam-induced heating with BIHC
+
+Use [BIHC](https://github.com/ImpedanCEI/BIHC) to estimate the power dissipated by a beam from Wakis's longitudinal impedance. Install `bihc` or use the Wakis `all` extra, then run this example with `wake` from the pillbox simulation above. The example uses BIHC's standard **LHC 25 ns filling scheme** with nine injections of four 72-bunch trains. The Gaussian bunches have the same RMS length as the relativistic bunch in Wakis. The estimate covers the frequency band of the supplied impedance.
+
 ```python
 import bihc
+from scipy.constants import c
 
-# Create beam object
-fillingScheme = fillingSchemeLHC(ninj=9, ntrain=4, nbunches=72)
-bl = 1.2e-9                 # bunch length [s]
-Np = 2.3e11                 # bunch intensity [protons/bunch]
-bunchShape = 'q-GAUSSIAN'   # bunch profile shape in time
-qvalue = 3/5                # value of q parameter in the q-gaussian distribution
-fillMode = 'FLATTOP'        # Energy
-fmax = 2e9                  # Maximum frequency of the beam spectrum [Hz]
-
-beam = bihc.Beam(Np=Np, bunchLength=bl, fillingScheme=fillingScheme,
-                bunchShape=bunchShape, qvalue=qvalue,
-                machine='LHC', fillMode=fillMode, spectrum='numeric', fmax=fmax)
-
-print(f'* Number of bunches used: {np.sum(fillingScheme)}')
-print(f'* Total intensity: {np.sum(fillingScheme)*Np:.2e} protons')
-```
-And plot the beam longitudinal profile (time-domain) and beam spectrum (frequency domain):
-```python
-fig, ax = plt.subplots(1,2, figsize=[14,6])
-
-t, prof = beam.longitudinalProfile
-ax[0].plot(t*1e6, prof*beam.Np,)
-ax[0].set_xlabel('Time [µs]')
-ax[0].set_ylabel('Profile Intensity [protons]')
-
-f, spectrum = beam.spectrum
-ax[1].plot(f*1e-9, spectrum*beam.Np*np.sum(fillingScheme), c='r')
-ax[1].set_xlabel('Frequency [GHz]')
-ax[1].set_ylabel('Spectrum Intensity [protons]')
-ax[1].set_xlim((0, 2.0))
+impedance = bihc.Impedance(f=wake.f, Z=wake.Z)
+beam = bihc.Beam(
+    machine="LHC",
+    fillingScheme=bihc.fillingschemes.fillingSchemeLHC_standard(ninj=9),
+    Np=1e11,  # Protons per bunch
+    bunchLength=4 * wake.sigmaz / c,  # BIHC uses four RMS durations [s]
+    fmax=float(wake.f[-1]),
+)
+power, power_density = beam.getPloss(impedance)
+print(f"Single-beam power loss: {power:.3g} W")
 ```
 
-### The impedance object
-To compute the power loss, we need to fill the `Impedance` class with the impedance data of the accelerator device under study:
-```python
-Z = bihc.Impedance(f=wake30.f, Z=wake30.Z)
-```
-
-### Power loss calculation, 1 beam case
-With `BIHC` we can simply calculate the power loss by `beam.getPloss(Z)`. However, due to inacuracies in the wakefield simulation or the CAD model, or to account for changes in the revolution frequency during operation, `BIHC` also performs a statistical analysis by rigidly shifting the impedance curve in piece-wise shifts `beam.getShiftedPloss(Z, shift=shift)` to account for different overlaps with the beam spectral lines.
-A basic **power loss calculation** can be done by:
-```python
-print('Calculate beam-induced power loss')
-print('---------------------------------')
-# Get unshifted ploss
-ploss, ploss_density = beam.getPloss(Z)
-print(f'Dissipated power (no-shift): {ploss:.3} W')
-
-# Get min/max power loss with rigid shift
-shift = 20e6  # distance between shift steps [Hz]
-shifts, power = beam.getShiftedPloss(Z, shift=shift)
-
-print(f'Minimum dissipated power: P_min = {np.min(power):.3} W, at step {shifts[np.argmin(power)]}')
-print(f'Maximum dissipated power: P_max = {np.max(power):.3} W, at step {shifts[np.argmax(power)]}')
-print(f'Average dissipated power: P_mean = {np.mean(power):.3} W')
-
-# Retrieve impedance that gave the maximum Ploss
-Z_max = beam.Zmax
-```
-One can also plot the **power loss density** across the frequencies of interest:
-```python
-# Unshifted impedance
-ploss, ploss_density = beam.getPloss(Z)
-
-# Shifted impedance
-ploss_max, ploss_density_max = beam.getPloss(Z_max)
-
-fig, ax = plt.subplots(figsize=[10,7])
-l1, = ax.plot(np.linspace(0, Z_max.f.max()/1e9, len(ploss_density_max )), ploss_density_max , color='r', marker='v', lw=3, alpha=0.8)
-l0, = ax.plot(np.linspace(0, Z.f.max()/1e9, len(ploss_density )), ploss_density , color='k', marker='v', lw=3, alpha=0.8)
-
-ax.set_ylabel('Power by frequency [W]', color='k')
-ax.set_yscale('log')
-ax.set_xlabel('Frequency [GHz]')
-ax.set_xlim((0, 1.5))
-ax.set_ylim(ymin=1e-1, ymax=1e4)
-ax.grid(which='minor', axis='y', alpha=0.8, ls=':')
-ax.legend([l0, l1], ['Power loss', 'Maximum shifted power loss'], loc=1)
-```
-
-### Power loss calculation, 2 counter-rotating beams
-If the accelerator component of interested was placed in a collider's common-beam chamber, it would see the effect of **2 beam power loss**. The beam-induced heating in this case is a function of the distance with the interaction point (IP) and can be greater than a factor 2 of the 1-beam case. We can compute this with `BIHC` too:
-
-```python
-#       2 beam case
-# ----------------------
-# Defining the phase shift array for LHC
-c = 299792458 # Speed of light in vacuum [m/s]
-ring_circumference =  26658.883   #[m]
-
-start = -3.5 #m
-stop = 3.5 #m
-resolution = 0.001 #m power2b
-
-s = np.arange(start, stop, resolution)
-tau_s = 2*s/c # Phase shift array [s]
-
-power2b = beam.get2BeamPloss(Z, tau_s=tau_s)
-power2b_max = beam.get2BeamPloss(Z_max, tau_s=tau_s)
-
-# Plot power los vs distance from IP
-fig, ax = plt.subplots(figsize=[12,5])
-
-ax.plot(s, power2b_max, label="2-b Ploss Max.", c='b', ls='-', alpha=0.7)
-ax.plot(s, power2b, label="2-b Ploss ", c='deepskyblue', ls='-', alpha=0.7)
-
-ax.set_ylabel('Dissipated power [W]')
-ax.set_xlabel('s Distance from IP [m]')
-
-ax.axhline(np.max(power), c='b', ls='--', alpha=0.5, label='Max. 1-b power')
-ax.axhline(np.mean(power), c='deepskyblue', ls='--', alpha=0.5, label='1-b power')
-
-ax.set_ylim(ymin=0)
-ax.set_title(f'2 beam power loss vs s')
-fig.legend(bbox_to_anchor=(0.55, 0.0), fontsize=14, loc='lower center', ncol=2)
-fig.tight_layout(rect=[0, 0.2, 1, 1])
-```
+For [custom filling schemes](https://bihc.readthedocs.io/usersguide.html#user-defined-beam-filling-scheme) and [impedance shifts](https://bihc.readthedocs.io/usersguide.html#statistical-min-max-power-loss), see the BIHC User Guide. The [BIHC Physics Guide](https://bihc.readthedocs.io/physicsguide.html#single-beam-and-two-counter-rotating-beams-scenarios) covers counter-rotating beams.

@@ -183,7 +183,6 @@ def test_staggered_masks(tmp_path, method, nonuniform):
     dimensions = (grid.Nx, grid.Ny, grid.Nz)
     solver = SolverFIT3D(
         grid,
-        use_stl=True,
         bg=[3.0, 1.5, 0.02],
         bc_low=["pmc"] * 3,
         bc_high=["pmc"] * 3,

@@ -187,15 +187,17 @@ solver.H[123456]
 # sum or multiply two field objects, keeping the Field
 E_tot = solver_1.E + solver_2.E
 
-# Calculate the energy (T_00)
-T_00 = 0.5*(solver.E.get_abs()**2 + solver.H.get_abs()**2)
+# Calculate electromagnetic energy density in vacuum [J/m³]
+from scipy.constants import epsilon_0, mu_0
+energy_density = 0.5 * (
+    epsilon_0 * solver.E.get_abs()**2 + mu_0 * solver.H.get_abs()**2
+)
 
 # Inspect the 3 components of the field in one line
 solver.J.inspect()
 ```
 
-`get_abs()` averages each component to the cell centres $(x_{i+1/2}, y_{j+1/2}, z_{k+1/2})$ before taking the norm, so `E` and `H` in `T_00` refer to the same points. The centres are midpoints of the primal nodes, so the average of the two neighbouring samples is exact for linear fields and second order for smooth fields, also on non-uniform grids. An index-wise norm would combine components from different edges (E, J) or faces (H), an $O(h)$ error.
-
+`get_abs()` averages each component to the cell centres $(x_{i+1/2}, y_{j+1/2}, z_{k+1/2})$ before taking the norm, so the electric and magnetic contributions to `energy_density` are evaluated at the same points. The centres are midpoints of the primal nodes, so the average of the two neighbouring samples is exact for linear fields and second order for smooth fields, also on non-uniform grids. An index-wise norm would combine components from different edges (E, J) or faces (H), an $O(h)$ error.
 
 This formulation enables stable, explicit time stepping and modular extensions to lossy media, materials, and sources.
 
@@ -203,12 +205,12 @@ This formulation enables stable, explicit time stepping and modular extensions t
 
 Wakis distinguishes between **primal** and **dual** grid geometries as part of its Finite Integration Technique (FIT) formulation. The grid operations are implemented in Wakis' `GridFIT3D` class. Each quantity is mapped to a geometric entity and stored as a sparse diagonal matrix to enable fast, memory-efficient computations:
 
-| Quantity                  | Description                                    |
-|--------------------------|------------------------------------------------|
-| $\mathbf{M}_\varepsilon^{-1}$ | Diagonal matrix of inverse permittivities              |
-| $\mathbf{M}_\mu^{-1}$    | Diagonal matrix of inverse permeabilities      |
-| $\mathbf{M}_\sigma$      | Diagonal matrix of electrical conductivities   |
-| $\mathbf{D}_s$, $\widetilde{\mathbf{D}}_s$, $\mathbf{D}_A$, and $\widetilde{\mathbf{D}}_A$ | Edge lengths and face areas (primal/dual) |
+| Quantity                                                                                   | Description                                  |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| $\mathbf{M}_\varepsilon^{-1}$                                                              | Diagonal matrix of inverse permittivities    |
+| $\mathbf{M}_\mu^{-1}$                                                                      | Diagonal matrix of inverse permeabilities    |
+| $\mathbf{M}_\sigma$                                                                        | Diagonal matrix of electrical conductivities |
+| $\mathbf{D}_s$, $\widetilde{\mathbf{D}}_s$, $\mathbf{D}_A$, and $\widetilde{\mathbf{D}}_A$ | Edge lengths and face areas (primal/dual)    |
 
 To support **anisotropic materials** and **imported geometries**, Wakis stores the raw material data in structured `Field` objects — similar to 3D tensors — where values can be specified independently along the **x, y, and z directions** for each cell.
 
@@ -234,9 +236,23 @@ Where:
 - $\mathbf{D}_s$, $\mathbf{D}_A$ are diagonal matrices containing metric coefficients (edge lengths and face areas)
 - Material properties enter through $\mathbf{M}_\mu$, $\mathbf{M}_\varepsilon$, and $\mathbf{M}_\sigma$
 
-The timestep $\Delta t$ is constrained by:
-- The **Courant–Friedrichs–Lewy (CFL)** condition
-- Material relaxation times (for dispersive or lossy media)
+When no explicit `dt` is supplied, Wakis uses the **Courant–Friedrichs–Lewy (CFL)** timestep
+
+$$
+\Delta t_{\mathrm{CFL}} =
+\frac{\mathrm{cfln}}
+{c\sqrt{(\Delta x_{\min})^{-2} + (\Delta y_{\min})^{-2} + (\Delta z_{\min})^{-2}}}.
+$$
+
+Here $c$ is the speed of light in vacuum, $\Delta x_{\min}$, $\Delta y_{\min}$, and $\Delta z_{\min}$ are the smallest cell widths along each axis, and `cfln` is the dimensionless Courant factor (default $0.5$).
+
+For a material with finite permittivity $\varepsilon$ and nonzero conductivity $\sigma$, the **dielectric relaxation time** is
+
+$$
+\tau = \frac{\varepsilon}{\sigma} = \frac{\varepsilon_0\varepsilon_r}{\sigma}.
+$$
+
+Wakis evaluates $\tau$ at the conductive electric-field samples, excluding PEC samples where $\varepsilon^{-1}=0$. When conductivity is enabled, it caps the starting timestep at the smallest of those relaxation times, $\Delta t = \min(\Delta t_{\mathrm{start}}, \tau_{\min})$. The starting timestep is $\Delta t_{\mathrm{CFL}}$ by default or the supplied `dt`.
 
 Most matrix operations are precomputed and cached, enabling large-scale simulations with modest memory usage (~20M cells in <8 GB RAM/GPU).
 
@@ -258,12 +274,12 @@ where $P(u,v)$ is the transverse profile, $G(w,t)$ is the temporal envelope, and
 
 The predefined plane sources use these factors as follows:
 
-| Source | Temporal envelope $G(w,t)$ | Transverse profile $P(u,v)$ | Carrier $C(w,t)$ | Injected fields |
-|---|---|---|---|---|
-| `PlaneWave` | Constant, optionally time limited | Uniform on the selected plane | $\cos(\omega t-kw+\phi)$ | Matched TM fields |
-| `GaussianPacket` | Gaussian | Gaussian | None, $C(t)=1$ | Either $E_x$ or $H_y$ |
-| `WavePacket` | Gaussian | Gaussian | $\cos(\omega t-kw+\phi)$ | Matched TM fields, normal or oblique |
-| `Pulse` | Harris, Gaussian, or rectangular | Defined by the selected indices | None | One selected component of $\mathbf{E}$, $\mathbf{H}$, or $\mathbf{J}$ |
+| Source           | Temporal envelope $G(w,t)$        | Transverse profile $P(u,v)$     | Carrier $C(w,t)$         | Injected fields                                                       |
+| ---------------- | --------------------------------- | ------------------------------- | ------------------------ | --------------------------------------------------------------------- |
+| `PlaneWave`      | Constant, optionally time limited | Uniform on the selected plane   | $\cos(\omega t-kw+\phi)$ | Matched TM fields                                                     |
+| `GaussianPacket` | Gaussian                          | Gaussian                        | None, $C(t)=1$           | Either $E_x$ or $H_y$                                                 |
+| `WavePacket`     | Gaussian                          | Gaussian                        | $\cos(\omega t-kw+\phi)$ | Matched TM fields, normal or oblique                                  |
+| `Pulse`          | Harris, Gaussian, or rectangular  | Defined by the selected indices | None                     | One selected component of $\mathbf{E}$, $\mathbf{H}$, or $\mathbf{J}$ |
 
 For `GaussianPacket`, the value imposed at the plane $z=z_s$ is
 
@@ -508,11 +524,11 @@ Both use one shared **2× reference lattice**: even indices are primal nodes; od
 
 The dual arrays include the domain endpoints. Field samples use their interior entries, `tx[1:-1]`, `ty[1:-1]`, and `tz[1:-1]`:
 
-| Component | Primal: E/J, ε, σ | Dual: H, μ |
-| --- | --- | --- |
-| x | `(tx[1:-1], y, z)` | `(x, ty[1:-1], tz[1:-1])` |
-| y | `(x, ty[1:-1], z)` | `(tx[1:-1], y, tz[1:-1])` |
-| z | `(x, y, tz[1:-1])` | `(tx[1:-1], ty[1:-1], z)` |
+| Component | Primal: E/J, ε, σ  | Dual: H, μ                |
+| --------- | ------------------ | ------------------------- |
+| x         | `(tx[1:-1], y, z)` | `(x, ty[1:-1], tz[1:-1])` |
+| y         | `(x, ty[1:-1], z)` | `(tx[1:-1], y, tz[1:-1])` |
+| z         | `(x, y, tz[1:-1])` | `(tx[1:-1], ty[1:-1], z)` |
 
 Primal and dual refer to the edges carrying E and H; their component coordinates mix the two grids as shown above.
 
@@ -523,7 +539,12 @@ Primal and dual refer to the edges carrying E and H; their component coordinates
 - Inactive terminal planes are false; other boundary samples are classified directly.
 - The solver assigns inverse permittivity/conductivity from primal masks and inverse permeability from dual masks. Later solids overwrite earlier assignments; other samples retain background coefficients.
 
-This is a **staircase point classification**, without interface averaging or conformal boundaries. Subpixel smoothing and SIBC are not supported. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+This is a **staircase point classification**, without interface averaging or conformal boundaries. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+
+```{warning}
+**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
+The current material model samples each staggered field location independently.
+```
 
 **PEC consistency for TF/SF:**
 
@@ -567,16 +588,17 @@ This completion rule is a **Wakis adaptation**. The underlying edge/node
 representation and discrete gradient/curl identities follow
 [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
 
-| STL geometry | Imported material mask |
-| ----- | ---- |
-|  ![](img/STL_solid.png)     |  ![](img/STL_mask.png)    |
+| STL geometry           | Imported material mask |
+| ---------------------- | ---------------------- |
+| ![](img/STL_solid.png) | ![](img/STL_mask.png)  |
 
 Future versions aim to include a more advanced meshing algorithm for improved fidelity near corners and edges.
 
 ### Surface impedance boundary condition (SIBC)
 
-```{note}
-**Unavailable in v0.9.0:** the previous SIBC implementation and its scalar surface-mask helper have been removed. `use_sibc=True` raises `NotImplementedError`.
+```{warning}
+**Temporarily unavailable in v0.9.0.** The surface impedance boundary condition (SIBC) is in development.
+Passing `use_sibc=True` raises `NotImplementedError`.
 ```
 
 Use **resolved bulk conductivity** for lossy conductors, or **PEC** when the perfect-conductor approximation is appropriate. Bulk simulations must resolve the field penetration into the wall; no surface-impedance model is currently provided.
