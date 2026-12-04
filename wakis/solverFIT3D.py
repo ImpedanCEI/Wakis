@@ -167,7 +167,8 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
                 "Surface impedance boundary conditions are not implemented."
             )
 
-        print("Initializing Electromagnetic solver...")
+        if verbose:
+            print("Initializing Electromagnetic solver...")
         self.verbose = verbose
         t0 = time.time()
         self.logger = Logger()

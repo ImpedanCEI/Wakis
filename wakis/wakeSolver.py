@@ -446,8 +446,8 @@ class WakeSolver:
         # ts is measured from the first saved field time. Ez is stored at t[n]
         # while the test charge passes z[k] between two stored steps; linear
         # interpolation is second order in dt (nearest-earlier is O(dt)).
-        print("Calculating longitudinal wake potential WP(s)...")
-        with tqdm(total=len(s) * len(z)) as pbar:
+        self.log("Calculating longitudinal wake potential WP(s)...")
+        with tqdm(total=len(s) * len(z), desc="Wakefield post-processing") as pbar:
             for n in range(len(s)):
                 for k in range(nz):
                     ts = (z[k] + s[n]) / self.v - zmin / self.v - self.t[0] + ti
@@ -579,8 +579,10 @@ class WakeSolver:
         )
         nt = min(nt, len(keys))
 
-        print("Calculating longitudinal wake potential WP(s)")
-        with tqdm(total=len(s) * (i0 * 2 + 1) * (j0 * 2 + 1)) as pbar:
+        self.log("Calculating longitudinal wake potential WP(s)")
+        with tqdm(
+            total=len(s) * (i0 * 2 + 1) * (j0 * 2 + 1), desc="Wakefield post-processing"
+        ) as pbar:
             for i in range(-i0, i0 + 1, 1):
                 for j in range(-j0, j0 + 1, 1):
                     # Each transverse point needs its own accumulator; reusing
@@ -688,7 +690,7 @@ class WakeSolver:
         ds = self.s[2] - self.s[1]
         i0, j0 = self.n_transverse_cells, self.n_transverse_cells
 
-        print("Calculating transverse wake potential WPx, WPy...")
+        self.log("Calculating transverse wake potential WPx, WPy...")
         # Integral of the wake potential over s, excluding the current sample
         int_WP = np.zeros_like(self.WP_3d)
         int_WP[:, :, 1:] = np.cumsum(self.WP_3d[:, :, :-1], axis=-1) * ds
@@ -765,7 +767,7 @@ class WakeSolver:
         for key, val in kwargs.items():
             setattr(self, key, val)
 
-        print("Calculating longitudinal impedance Z...")
+        self.log("Calculating longitudinal impedance Z...")
 
         # setup charge distribution in s
         if self.lambdas is None and self.chargedist is not None:
@@ -842,7 +844,7 @@ class WakeSolver:
         fmax : float, optional
             Maximum frequency of interest.
         """
-        print("Calculating transverse impedance Zx, Zy...")
+        self.log("Calculating transverse impedance Zx, Zy...")
 
         # Set up the DFT computation
         ds = np.mean(self.s[1:] - self.s[:-1])

@@ -270,7 +270,8 @@ class GridFIT3D(PlotMixin):
             self._refine_xyz_axis(method=refinement_method, tol=refinement_tol)
             self.update_logger(["Nx", "Ny", "Nz", "dx", "dy", "dz"])
 
-        print(f"Generating grid with {self.Nx * self.Ny * self.Nz} mesh cells...")
+        if verbose:
+            print(f"Generating grid with {self.Nx * self.Ny * self.Nz} mesh cells...")
         if verbose > 1:
             print(
                 f"    * Simulation domain bounds: \n\
@@ -452,7 +453,8 @@ class GridFIT3D(PlotMixin):
         """
         _grid = None
         if self.rank == 0:
-            print(f"Generating global grid from {self.ZMIN} to {self.ZMAX}")
+            if self.verbose:
+                print(f"Generating global grid from {self.ZMIN} to {self.ZMAX}")
             _grid = GridFIT3D(
                 x=self.x,
                 y=self.y,
