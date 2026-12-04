@@ -76,8 +76,8 @@ class PlotMixinSolver:
             Box bounds as ``[xmin,xmax,ymin,ymax,zmin,zmax]`` when ``clip_box``
             is active.
         off_screen : bool, optional
-            Render off-screen and save screenshots instead of opening an
-            interactive window (default False).
+            If True, save a screenshot without opening a window. If False
+            (default), show an interactive window and wait for it to close.
         zoom : float, optional
             Camera zoom factor (default 0.5).
         camera_position : str, sequence, or None, optional
@@ -282,7 +282,7 @@ class PlotMixinSolver:
                 pass
             self.pl = pl
         else:
-            pl.show(full_screen=False, auto_close=False, interactive_update=True)
+            pl.show()
 
     def plot3DonSTL(
         self,
@@ -358,7 +358,8 @@ class PlotMixinSolver:
         title : str, optional
             Basename used to save screenshots when ``off_screen=True``.
         off_screen : bool, optional
-            Render off-screen and save screenshots when True.
+            If True, save a screenshot without opening a window. If False
+            (default), show an interactive window and wait for it to close.
         n : int, optional
             Timestep index appended to saved filenames.
         zoom : float, optional
@@ -614,7 +615,7 @@ class PlotMixinSolver:
             pl.remove_actor(ac1)
             self.pl = pl
         else:
-            pl.show(full_screen=False, auto_close=False, interactive_update=True)
+            pl.show()
 
     def plot2D(
         self,

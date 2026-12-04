@@ -386,6 +386,8 @@ For a standalone Field, pass `coordinates=grid.primal_coords` or `coordinates=gr
 - **STL overlays:** pass `grid` to PyVista. `inspect()` draws slice outlines; `inspect3D()` draws surfaces in `grid.stl_colors` with silhouettes. Set `stl_opacity` (default `0.2`) for surface transparency.
 - **Matplotlib:** supports nonuniform 2D coordinates and 3D voxels, without STL overlays. Use PyVista for large 3D meshes.
 
+In scripts, `solver.plot3D()` and `solver.plot3DonSTL()` open an interactive window and wait for you to close it. Pass `off_screen=True` to save a PNG instead.
+
 **STL mask plots** select one component and either grid:
 
 ```python

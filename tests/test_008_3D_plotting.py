@@ -189,7 +189,7 @@ class Test3Dplotting:
 
         if flag_offscreen:
             pl.screenshot(self.img_folder + "sigma_inspect3d_x.png")
-        pl.close()
+            pl.close()
 
     def test_field_inspect_pyvista(self, flag_offscreen):
         global solver
