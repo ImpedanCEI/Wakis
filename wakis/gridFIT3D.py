@@ -70,7 +70,7 @@ class GridFIT3D(PlotMixin):
         stl_scale=1.0,
         stl_colors=None,
         stl_tol=1e-3,
-        stl_method="legacy",
+        stl_method="auto",
         geometry_mode="staircase",
         bg_material=None,
         bg_material_type=None,
@@ -140,14 +140,14 @@ class GridFIT3D(PlotMixin):
         stl_colors : str, list, dict, or None, optional
             Color(s) for STL solids. If None, assigned automatically.
         stl_tol : float, optional
-            Tolerance factor for STL import, used in grid.select_enclosed_points.
-            Default is 1e-3.
+            Relative tolerance (fraction of an edge) with which the conformal
+            ray tracing snaps STL crossings to grid nodes. Default is 1e-3.
         stl_method : str, optional
-            Electric material classification: "legacy" (default) or
-            "voxelize_rectilinear". Both sample nodes and interval midpoints
-            and store packed Fields in primal_masks and dual_masks. Voxelization
-            requires uniform axes; legacy also supports nonuniform axes.
-            Scalar cell masks are not generated.
+            "auto" (default) uses "voxelize_rectilinear" on uniform grids
+            and "legacy" (signed distance) on nonuniform grids. Both sample
+            nodes and interval midpoints and store packed Fields in
+            primal_masks and dual_masks. Signed distance includes points on
+            the surface and assumes closed, outward-oriented STL solids.
         geometry_mode : str, optional
             Geometry representation of the STL solids.
             ``"staircase"`` assigns one material per mesh cell, so curved
@@ -777,32 +777,46 @@ class GridFIT3D(PlotMixin):
         """Classify primal and dual locations on a shared node/midpoint grid.
 
         Voxelization uses a uniform half-spacing ImageData reference volume.
-        Legacy uses select_interior_points on an interleaved rectilinear grid,
+        Signed distance uses an interleaved rectilinear grid,
         including nonuniform axes. Both store boolean Fields in primal_masks and dual_masks.
         """
-        if method.lower() in ("interior_points", "implicit_distance"):
+
+        # Method assignment and checks
+        method = method.lower()
+        if method in ("interior_points", "implicit_distance"):
             raise NotImplementedError(
                 f"stl_method={method!r} was deprecated in v0.9.0; use 'voxelize_rectilinear' "
                 "for uniform grids or 'legacy' for non-uniform grids."
             )
-        if method.lower() not in ("legacy", "voxelize_rectilinear"):
-            raise ValueError("stl_method must be 'legacy' or 'voxelize_rectilinear'.")
-        # Obtain masks with grid cells inside each stl solid
-        stl_tolerance = (
-            np.min([np.min(self.dx), np.min(self.dy), np.min(self.dz)]) * self.stl_tol
-        )
-        progress_bar = False
-        if self.verbose > 1:
-            progress_bar = True
-
-        # Voxelize rectilinear 2x reference grid for material allocation
-        if method.lower() == "voxelize_rectilinear":
-            widths = (self.dx, self.dy, self.dz)
-            if any(not np.allclose(axis, axis[0], atol=0) for axis in widths):
+        if method not in ("auto", "legacy", "voxelize_rectilinear"):
+            raise ValueError(
+                "stl_method must be 'auto', 'legacy', or 'voxelize_rectilinear'."
+            )
+        if method != "legacy":
+            # Check for uniform axis across all ranks
+            z = self.Z if self.use_mpi else self.z
+            uniform = all(
+                np.allclose(
+                    np.diff(axis),
+                    axis[1] - axis[0],
+                    rtol=0,
+                    atol=10  # finfo gives tolerance according to dtype
+                    * np.finfo(np.result_type(axis.dtype, np.float32)).eps
+                    * max(abs(axis[0]), abs(axis[-1])),
+                )
+                for axis in (self.x, self.y, z)
+            )
+            if method == "auto":
+                method = "voxelize_rectilinear" if uniform else "legacy"
+            elif not uniform:
                 raise ValueError(
                     "voxelize_rectilinear requires a uniform grid; "
-                    "use legacy for nonuniform grids."
+                    "use 'auto' or 'legacy' for nonuniform grids."
                 )
+
+        # Voxelize rectilinear 2x reference grid for material allocation
+        if method == "voxelize_rectilinear":
+            widths = (self.dx, self.dy, self.dz)
             # 2x grid: even indices are nodes, odd ones midpoints.
             reference_volume = pv.ImageData(
                 dimensions=tuple(2 * n - 1 for n in (self.Nx, self.Ny, self.Nz)),
@@ -810,8 +824,9 @@ class GridFIT3D(PlotMixin):
                 spacing=tuple(axis[0] / 2 for axis in widths),
             )
 
-        elif method.lower() == "legacy":
-            # Preserve nonuniform intervals by inserting their actual midpoints.
+        # Non-uniform 2x RectilinearGrid for material allocation
+        # Preserve nonuniform intervals by inserting their actual midpoints.
+        else:
             refined_axes = []
             for nodes in (self.x, self.y, self.z):
                 refined = np.empty(2 * len(nodes) - 1)
@@ -827,25 +842,26 @@ class GridFIT3D(PlotMixin):
                 print(f" * Marking cells inside STL solid '{key}'...")
 
             # mark cells in stl [True == in stl, False == out stl]
-            if method.lower() == "voxelize_rectilinear":
+            if method == "voxelize_rectilinear":
                 # Perform solid voxelization and extract detected voxels mask
                 classified_grid = surf.voxelize_rectilinear(
-                    reference_volume=reference_volume, progress_bar=progress_bar
+                    reference_volume=reference_volume, progress_bar=self.verbose > 1
                 )
                 mask = np.asarray(classified_grid["mask"]).reshape(
                     reference_volume.dimensions, order="F"
                 )
 
-            elif method.lower() == "legacy":
+            else:
+                # VTK's cell locator can classify points differently after
+                # unrelated allocations because its random pool is incomplete.
                 try:
                     classified_grid = reference_volume.select_interior_points(
-                        surf, method="cell_locator", locator_tolerance=stl_tolerance
+                        surf, method="signed_distance"
                     )
                 except RuntimeError:
                     classified_grid = reference_volume.select_interior_points(
                         surf,
-                        method="cell_locator",
-                        locator_tolerance=stl_tolerance,
+                        method="signed_distance",
                         check_surface=False,
                     )
                     if self.verbose > 1:

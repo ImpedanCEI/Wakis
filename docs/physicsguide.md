@@ -498,8 +498,8 @@ Wakis uses [PyVista](https://docs.pyvista.org/) to classify imported solids at t
 
 **Sampling methods:**
 
-- `"voxelize_rectilinear"` requires uniform spacing.
-- `"legacy"` supports nonuniform axes by inserting each interval's actual midpoint and querying `select_interior_points`.
+- The default `"auto"` uses `"voxelize_rectilinear"` for uniform spacing and signed distance for nonuniform spacing.
+- The `"legacy"` method inserts each interval's actual midpoint and uses PyVista's signed distance. Samples at distance $d \leq 0$ belong to the solid. The distance sign assumes a closed surface with outward-facing triangle winding.
 
 Both use one shared **2× reference lattice**: even indices are primal nodes; odd indices are interior dual nodes.
 
