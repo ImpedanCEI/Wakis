@@ -1435,8 +1435,8 @@ class GridFIT3D(PlotMixin):
 
                 self.stl_method = str(stl_method)
 
-            if "stl_tol" in hf.attrs:
-                self.stl_tol = float(hf.attrs["stl_tol"])
+            # Older files (and upstream since #130) do not store stl_tol.
+            self.stl_tol = float(hf.attrs.get("stl_tol", 1e-3))
 
             if "conformal_stabilization" in hf.attrs:
                 (
@@ -1618,8 +1618,10 @@ class GridFIT3D(PlotMixin):
                         )
                     masks[key] = node_mask
 
-            if all(key in self.primal_node_masks for key in self.stl_solids) and all(
-                key in self.dual_node_masks for key in self.stl_solids
+            if (
+                self.geometry_mode == "conformal"
+                and all(key in self.primal_node_masks for key in self.stl_solids)
+                and all(key in self.dual_node_masks for key in self.stl_solids)
             ):
                 self.region_ids = node_region_ids(self)
                 (

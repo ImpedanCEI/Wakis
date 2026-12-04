@@ -62,6 +62,33 @@ def test_thin_layer_inside_edge(tmp_path):
         np.testing.assert_allclose(eps, 1.0)
 
 
+def test_lossy_interface_on_node_plane(tmp_path):
+    """A lossy box ends on the node planes z = +-0.7; in single precision its
+    faces lie 1.2e-7 of an edge inside them, so the edges from 0.6 to 0.7
+    keep a vanishing vacuum part. That part must not zero their series
+    conductivity: all edges inside the box have the conductivity of the box,
+    the edges outside none."""
+    sigma = 5.0
+    pv.Box(bounds=(-0.73, 0.73, -0.73, 0.73, -0.7, 0.7)).triangulate().save(
+        tmp_path / "box.stl"
+    )
+    grid = GridFIT3D(
+        *(-1, 1) * 3,
+        21,
+        21,
+        21,
+        stl_solids={"box": str(tmp_path / "box.stl")},
+        stl_materials={"box": [1.0, 1.0, sigma]},
+        geometry_mode="conformal",
+        verbose=0,
+    )
+    solver = SolverFIT3D(grid, use_stl=True, verbose=0)
+    sigma_z = solver.sigma.to_matrix("z")[10, 10, :-1]  # edges k = 0 ... 19
+    expected = np.zeros(20)
+    expected[3:17] = sigma  # z from -0.7 to 0.7
+    np.testing.assert_allclose(sigma_z, expected, rtol=1e-6)
+
+
 @pytest.mark.parametrize("rod_type", ["pec", "normal"])
 def test_wall_conductivity(pillbox_stls, rod_type):
     """A rod with sigma > 0 in the pillbox. As a PEC wall, its DOFs are

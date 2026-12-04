@@ -812,8 +812,28 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             ``dt_ratio`` (dt / dt_max, must be < 1), ``dt_cfl`` (standard
             CFL limit of the uncut grid), ``stable`` and the lists
             ``top_E`` / ``top_H`` with (component, (i, j, k), energy share).
+
+        Raises
+        ------
+        NotImplementedError
+            With MPI: each rank holds only its slab of the operators. The
+            limit is a property of the mesh, not of the domain decomposition,
+            so compute it with a serial solver on the same grid.
+        RuntimeError
+            After time stepping, which releases the operators to save memory.
         """
         from scipy.sparse.linalg import eigsh
+
+        if self.use_mpi:
+            raise NotImplementedError(
+                "compute_stable_timestep needs the operators of the whole domain; "
+                "compute it with a serial solver (use_mpi=False) on the same grid."
+            )
+        if not hasattr(self, "C"):
+            raise RuntimeError(
+                "compute_stable_timestep must be called before time stepping: the "
+                "operators are released after the first step to save memory."
+            )
 
         def _diag(matrix):
             values = matrix.diagonal()

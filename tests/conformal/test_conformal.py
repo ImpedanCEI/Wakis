@@ -8,6 +8,7 @@ The conformal geometry in GridFIT3D and SolverFIT3D (``wakis.conformal``):
 background material check and HDF5 persistence.
 """
 
+import h5py
 import numpy as np
 import pytest
 from scipy.constants import epsilon_0
@@ -79,6 +80,19 @@ def test_sibc_not_supported(pillbox_stls):
             geometry_mode="conformal",
             verbose=0,
         )  # fmt: skip
+
+
+def test_grid_h5_without_stl_tol(tmp_path):
+    """Grid files written before stl_tol was stored (and by upstream since
+    it was removed there) load: stl_tol takes its default, and a staircase
+    grid without STL solids does not rebuild conformal geometry."""
+    path = str(tmp_path / "grid.h5")
+    GridFIT3D(0, 1, 0, 1, 0, 1, 5, 5, 5, verbose=0).save_to_h5(path)
+    with h5py.File(path, "a") as hf:
+        del hf.attrs["stl_tol"]
+    loaded = GridFIT3D(load_from_h5=path, verbose=0)
+    assert loaded.geometry_mode == "staircase"
+    assert loaded.stl_tol == 1e-3
 
 
 def test_conformal_grid_h5_roundtrip(pillbox_stls, tmp_path):

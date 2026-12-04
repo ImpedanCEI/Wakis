@@ -38,7 +38,8 @@ def test_stable_timestep(tmp_path):
 
     On an uncut uniform grid it equals the analytic CFL limit. On a grid with
     conductor cut cells, time stepping stays bounded 2 % below dt_max and
-    diverges 2 % above it.
+    diverges 2 % above it. After time stepping, which releases the operators,
+    it raises instead of failing on a missing attribute.
     """
     uncut = SolverFIT3D(GridFIT3D(0, 1, 0, 2, 0, 3, 9, 11, 13, verbose=0), verbose=0)
     result = uncut.compute_stable_timestep(verbose=False)
@@ -49,6 +50,8 @@ def test_stable_timestep(tmp_path):
     assert _field_growth(solver, 0.98 * dt_max) < 10.0
     growth = _field_growth(solver, 1.02 * dt_max)
     assert not np.isfinite(growth) or growth > 1e3
+    with pytest.raises(RuntimeError, match="before time stepping"):
+        solver.compute_stable_timestep(verbose=False)
 
 
 def test_area_floor_stabilizes_cut_cells(tmp_path):
