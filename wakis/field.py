@@ -1074,6 +1074,7 @@ class Field:
         dpi=100,
         off_screen=False,
         stl_opacity=0.2,
+        clim=None,
     ):
         """Inspect components in 3D using physical coordinates when available.
 
@@ -1105,6 +1106,9 @@ class Field:
         stl_opacity : float, optional
             STL surface opacity in PyVista, between 0 and 1. Default 0.2.
             Surfaces and silhouettes use the grid's STL colors.
+        clim : tuple of float, optional
+            Shared minimum and maximum color limits for both backends.
+            By default, each component is scaled automatically.
 
         Returns
         -------
@@ -1182,8 +1186,12 @@ class Field:
                 values = values[tuple(slice(0, count) for count in counts)]
                 ax = fig.add_subplot(1, len(components), panel + 1, projection="3d")
                 axs.append(ax)
-                scale = xp.max(xp.abs(values))
-                norm = plt.Normalize(vmin=-float(scale), vmax=float(scale))
+                if clim is None:
+                    scale = float(xp.max(xp.abs(values)))
+                    color_limits = (-scale, scale)
+                else:
+                    color_limits = clim
+                norm = plt.Normalize(*color_limits)
                 colors = plt.get_cmap(cmap)(norm(values))
                 if any(len(axis) == 1 for axis in coords):
                     xx, yy, zz = xp.meshgrid(*coords, indexing="ij")
@@ -1295,7 +1303,9 @@ class Field:
                             normal=clip_axis, origin=origin, invert=True
                         )
                     if clipped.n_points:
-                        pl.add_mesh(clipped, scalars=scalars, cmap=cmap, name="clip")
+                        pl.add_mesh(
+                            clipped, scalars=scalars, cmap=cmap, clim=clim, name="clip"
+                        )
                     else:
                         pl.remove_actor("clip")
                     if show_grid:

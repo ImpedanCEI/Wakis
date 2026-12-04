@@ -382,7 +382,7 @@ For a standalone Field, pass `coordinates=grid.primal_coords` or `coordinates=gr
 **`inspect()` and `inspect3D()`** use physical coordinates when available and hide inactive terminal storage. Without coordinates, they use indices or the supplied grid geometry.
 
 - **2D orientation:** the first letter of `plane` is horizontal and the second is vertical. For example, `"XY"` and `"YX"` give different orientations. Physical `position` selects the nearest sample in Matplotlib.
-- **3D components:** use an individual component or `field="all"` for separate panels. PyVista clipping uses physical positions when coordinates or grid geometry are available.
+- **3D components:** use an individual component or `field="all"` for separate panels. Pass `clim=(low, high)` to fix the colour scale. PyVista clipping uses physical positions when coordinates or grid geometry are available.
 - **STL overlays:** pass `grid` to PyVista. `inspect()` draws slice outlines; `inspect3D()` draws surfaces in `grid.stl_colors` with silhouettes. Set `stl_opacity` (default `0.2`) for surface transparency.
 - **Matplotlib:** supports nonuniform 2D coordinates and 3D voxels, without STL overlays. Use PyVista for large 3D meshes.
 
