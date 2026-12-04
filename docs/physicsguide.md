@@ -236,9 +236,23 @@ Where:
 - $\mathbf{D}_s$, $\mathbf{D}_A$ are diagonal matrices containing metric coefficients (edge lengths and face areas)
 - Material properties enter through $\mathbf{M}_\mu$, $\mathbf{M}_\varepsilon$, and $\mathbf{M}_\sigma$
 
-The timestep $\Delta t$ is constrained by:
-- The **Courant–Friedrichs–Lewy (CFL)** condition
-- Material relaxation times (for dispersive or lossy media)
+When no explicit `dt` is supplied, Wakis uses the **Courant–Friedrichs–Lewy (CFL)** timestep
+
+$$
+\Delta t_{\mathrm{CFL}} =
+\frac{\mathrm{cfln}}
+{c\sqrt{(\Delta x_{\min})^{-2} + (\Delta y_{\min})^{-2} + (\Delta z_{\min})^{-2}}}.
+$$
+
+Here $c$ is the speed of light in vacuum, $\Delta x_{\min}$, $\Delta y_{\min}$, and $\Delta z_{\min}$ are the smallest cell widths along each axis, and `cfln` is the dimensionless Courant factor (default $0.5$).
+
+For a material with finite permittivity $\varepsilon$ and nonzero conductivity $\sigma$, the **dielectric relaxation time** is
+
+$$
+\tau = \frac{\varepsilon}{\sigma} = \frac{\varepsilon_0\varepsilon_r}{\sigma}.
+$$
+
+Wakis evaluates $\tau$ at the conductive electric-field samples, excluding PEC samples where $\varepsilon^{-1}=0$. When conductivity is enabled, it caps the starting timestep at the smallest of those relaxation times, $\Delta t = \min(\Delta t_{\mathrm{start}}, \tau_{\min})$. The starting timestep is $\Delta t_{\mathrm{CFL}}$ by default or the supplied `dt`.
 
 Most matrix operations are precomputed and cached, enabling large-scale simulations with modest memory usage (~20M cells in <8 GB RAM/GPU).
 
