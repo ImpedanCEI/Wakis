@@ -60,7 +60,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         pml_exp=4,
         source_type="direct",
         bg=[1.0, 1.0, 0.0],
-        verbose=2,
+        verbose=1,
     ):
         """
         3D time-domain electromagnetic solver based on the Finite Integration
@@ -125,8 +125,8 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             Background material [eps_r, mu_r, sigma] or a material key from
             the library. If a sigma value is provided conductivity handling is
             enabled.
-        verbose : int or bool, optional
-            Verbosity flag for initialization messages.
+        verbose : int or bool, default 1
+            Verbosity level for terminal output. Use `verbose=2` for more detail.
 
         Attributes
         ----------

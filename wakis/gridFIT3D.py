@@ -62,7 +62,7 @@ class GridFIT3D(PlotMixin):
         stl_colors=None,
         stl_method="auto",
         load_from_h5=None,
-        verbose=2,
+        verbose=1,
     ):
         """
         Class holding the grid information and STL importing/handling using PyVista.
@@ -123,7 +123,7 @@ class GridFIT3D(PlotMixin):
             the surface and assumes closed, outward-oriented STL solids.
         load_from_h5 : str, optional
             Load grid from an h5 file previously saved with `save_to_h5`.
-        verbose : int or bool, optional
+        verbose : int or bool, default 1
             Enable verbose output on the terminal. Use `verbose=2` for more detail.
 
         Attributes
