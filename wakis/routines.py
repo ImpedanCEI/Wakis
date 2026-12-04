@@ -415,7 +415,7 @@ class RoutinesMixin:
             plot_from = int(self.ti / self.dt)
 
         if self.verbose:
-            print("Running electromagnetic time-domain simulation...")
+            print("Running wakefield simulation...")
 
         t0 = time.time()
         for n in tqdm(range(Nt), desc="Wakefield simulation"):

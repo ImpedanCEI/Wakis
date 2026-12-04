@@ -646,7 +646,7 @@ class WakeSolver:
         self.WP = WP_3d[i0, j0, :]
         self.WP_3d = WP_3d
 
-        self.log(f"Elapsed time {pbar.format_dict['elapsed']} s")
+        self.log(f"    * Elapsed time {pbar.format_dict['elapsed']} s", level=2)
 
         if self.save:
             np.savetxt(
@@ -704,7 +704,7 @@ class WakeSolver:
         self.WPx = WPx
         self.WPy = WPy
 
-        self.log(f"Elapsed time {time.time() - t0} s")
+        self.log(f"    * Elapsed time {time.time() - t0} s", level=2)
 
         if self.save:
             np.savetxt(
