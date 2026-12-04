@@ -24,7 +24,7 @@ stl_materials = {
     "shell": [30, 1.0, 30],  # [eps_r, mu_r, sigma[S/m]]
 }
 
-# BONUS: Visualize geomEtry - Uncomment for plotting!
+# BONUS: Visualize geometry - Uncomment for plotting!
 # pl = pv.Plotter()
 # pl.add_mesh(pv.read(solid_1),color='tab:orange', specular=0.5, smooth_shading=True)
 # pl.add_mesh(pv.read(solid_2),color='tab:blue', opacity=0.5, specular=0.5, smooth_shading=True)
@@ -35,7 +35,7 @@ stl_materials = {
 solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, zmin, zmax = solids.bounds
 
-# Number of mesh cells
+# Number of grid nodes
 Nx = 80
 Ny = 80
 Nz = 141
@@ -61,7 +61,7 @@ grid = GridFIT3D(
 
 # ------------ Beam source & Wake ----------------
 # Beam parameters
-sigmaz = 10e-2  # [m] -> 2 GHz
+sigmaz = 10e-2  # RMS bunch length [m]
 q = 1e-9  # [C]
 beta = 1.0  # beam beta
 xs = 0.0  # x source position [m]
@@ -70,9 +70,9 @@ xt = 0.0  # x test position [m]
 yt = 0.0  # y test position [m]
 # [DEFAULT] tinj = 8.53*sigmaz/c_light  # injection time offset [s]
 
-# Simualtion
+# Simulation
 wakelength = 10.0  # [m]
-add_space = 10  # no. cells to skip from boundaries - removes BC artifacts
+skip_cells = 10  # no. cells to skip from boundaries - removes BC artifacts
 
 wake = WakeSolver(
     q=q,
@@ -82,13 +82,13 @@ wake = WakeSolver(
     ysource=ys,
     xtest=xt,
     ytest=yt,
-    add_space=add_space,
+    skip_cells=skip_cells,
     results_folder="002_results/",
     Ez_file="002_results/002_Ez.h5",
 )
 
 # ----------- Solver & Simulation ----------
-# boundary conditions``
+# Boundary conditions
 bc_low = ["pec", "pec", "pec"]
 bc_high = ["pec", "pec", "pec"]
 
@@ -107,7 +107,7 @@ plotkw2D = {
     "plane": [
         int(Nx / 2),  # x
         slice(0, Ny),  # y
-        slice(add_space, -add_space),
+        slice(skip_cells, -skip_cells),
     ],
 }  # z
 
@@ -117,7 +117,6 @@ solver = SolverFIT3D(
     wake,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
     bg="pec",  # Background material
     use_gpu=True,  # Turn on GPU acceleration!
 )
@@ -136,7 +135,6 @@ solver = SolverFIT3D(
 # Solver run
 solver.wakesolve(
     wakelength=wakelength,
-    add_space=add_space,
     plot=False,  # turn False for speedup
     plot_every=30,
     plot_until=3000,
@@ -145,6 +143,7 @@ solver.wakesolve(
 
 # ----------- 1d plot results --------------------
 # Plot longitudinal wake potential and impedance
+print("[*] Display the longitudinal wake potential and impedance")
 fig1, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
 ax[0].plot(wake.s * 1e2, wake.WP, c="r", lw=1.5, label="Wakis")
 ax[0].set_xlabel("s [cm]")
@@ -162,6 +161,7 @@ fig1.savefig("002_results/002_longitudinal.png")
 # plt.show()
 
 # Plot transverse x wake potential and impedance
+print("[*] Display the horizontal wake potential and impedance")
 fig2, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
 ax[0].plot(wake.s * 1e2, wake.WPx, c="r", lw=1.5, label="Wakis")
 ax[0].set_xlabel("s [cm]")
@@ -169,7 +169,7 @@ ax[0].set_ylabel("Transverse wake potential X [V/pC]", color="r")
 ax[0].legend()
 ax[0].set_xlim(xmax=wakelength * 1e2)
 
-ax[1].plot(wake.f * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
+ax[1].plot(wake.fx * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
 ax[1].set_xlabel("f [GHz]")
 ax[1].set_ylabel("Transverse impedance X [Abs][Ω]", color="b")
 ax[1].legend()
@@ -179,6 +179,7 @@ fig2.savefig("002_results/002_transverse_x.png")
 # plt.show()
 
 # Plot transverse y wake potential and impedance
+print("[*] Display the vertical wake potential and impedance")
 fig3, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
 ax[0].plot(wake.s * 1e2, wake.WPy, c="r", lw=1.5, label="Wakis")
 ax[0].set_xlabel("s [cm]")
@@ -186,7 +187,7 @@ ax[0].set_ylabel("Transverse wake potential Y [V/pC]", color="r")
 ax[0].legend()
 ax[0].set_xlim(xmax=wakelength * 1e2)
 
-ax[1].plot(wake.f * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
+ax[1].plot(wake.fy * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
 ax[1].set_xlabel("f [GHz]")
 ax[1].set_ylabel("Transverse impedance Y [Abs][Ω]", color="b")
 ax[1].legend()
@@ -196,6 +197,7 @@ fig3.savefig("002_results/002_transverse_y.png")
 # plt.show()
 
 # Plot Electric field component in 2D using imshow
+print("[*] Display the longitudinal electric field profile")
 solver.plot1D(
     field="E",
     component="z",
@@ -216,6 +218,7 @@ cmap = LinearSegmentedColormap.from_list(
 )  # CST's colormap
 
 # Plot Electric field component in 2D using imshow
+print("[*] Display a 2D electric field slice")
 solver.plot2D(
     field="E",
     component="z",
