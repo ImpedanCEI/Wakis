@@ -41,6 +41,7 @@ Ny = 80
 Nz = 141
 
 # set grid and geometry
+print("\n=== Simulation grid ===", flush=True)
 grid = GridFIT3D(
     *solids.bounds,
     Nx,
@@ -74,6 +75,7 @@ yt = 0.0  # y test position [m]
 wakelength = 10.0  # [m]
 skip_cells = 10  # no. cells to skip from boundaries - removes BC artifacts
 
+print("\n=== Wakefield settings ===", flush=True)
 wake = WakeSolver(
     q=q,
     sigmaz=sigmaz,
@@ -112,6 +114,7 @@ plotkw2D = {
 }  # z
 
 # Solver setup
+print("\n=== Electromagnetic solver ===", flush=True)
 solver = SolverFIT3D(
     grid,
     wake,
@@ -132,6 +135,7 @@ solver = SolverFIT3D(
 # solver.E[10,10,10, 'z'] = 1e3  # introduces a point perturbation in Ez component of 1000 V/m
 # solver.J[:,10,10, 'x'] = 10    # introduces a line perturbation in Jx component of 10 A/m2
 
+print("\n=== Running wakefield simulation ===", flush=True)
 # Solver run
 solver.wakesolve(
     wakelength=wakelength,
