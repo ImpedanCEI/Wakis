@@ -21,8 +21,8 @@ class Field:
     Class to handle 3D vector fields stored in a flattened 1D array.
     Uses lexicographic numbering::
 
-        n = 1 + (i-1) + (j-1)*Nx + (k-1)*Nx*Ny
-        len(n) = Nx*Ny*Nz
+        n = i + j*Nx + k*Nx*Ny
+        0 <= i < Nx, 0 <= j < Ny, 0 <= k < Nz
 
     Parameters
     ----------
@@ -149,6 +149,8 @@ class Field:
         array : ndarray
             Flattened field array of shape (N*3,).
         """
+        if self.on_gpu:
+            array = self.xp.asarray(array)
         self.array[:] = array
 
     def to_matrix(self, key):
@@ -306,15 +308,13 @@ class Field:
                 raise IndexError("Component id not valid")
 
         elif type(key) is int:
-            if key <= self.N:
+            if 0 <= key < self.N:
                 if self.on_gpu:
                     return self.array[key].get()
                 else:
                     return self.array[key]
             else:
-                raise IndexError(
-                    "Lexico-graphic index cannot be higher than product of dimensions"
-                )
+                raise IndexError("Lexicographic index must be in [0, N)")
 
         elif type(key) is slice:
             if self.on_gpu:
@@ -350,12 +350,10 @@ class Field:
                 self.from_matrix(field, key[3])
 
         elif type(key) is int:
-            if key <= self.N:
+            if 0 <= key < self.N:
                 self.array[key] = value
             else:
-                raise IndexError(
-                    "Lexico-graphic index cannot be higher than product of dimensions"
-                )
+                raise IndexError("Lexicographic index must be in [0, N)")
 
         elif type(key) is slice:
             self.array[key] = value
@@ -555,15 +553,14 @@ class Field:
         i, j, k : int
             3D indices corresponding to the lexico-graphic index.
         """
-        if n > (self.N):
-            raise IndexError(
-                "Lexico-graphic index cannot be higher than product of dimensions"
-            )
+        if type(n) is not int:
+            raise TypeError("Lexicographic index must be an integer")
+        if not 0 <= n < self.N:
+            raise IndexError("Lexicographic index must be in [0, N)")
 
+        i = n % self.Nx
+        j = (n // self.Nx) % self.Ny
         k = n // (self.Nx * self.Ny)
-        i = (n - k * self.Nx * self.Ny) % self.Nx
-        j = (n - k * self.Nx * self.Ny) // self.Nx
-
         return i, j, k
 
     def get_abs(self, as_matrix=True):

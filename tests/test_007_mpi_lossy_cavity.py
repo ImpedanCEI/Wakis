@@ -387,7 +387,7 @@ class TestMPILossyCavity:
         solver.load_state(str(filename))
 
         if not use_mpi or solver.rank == 0:
-            Ez_restored = np.asarray(solver.E.toarray())
+            Ez_restored = solver.E[:]
             assert np.any(Ez_restored != 0.0)
 
     def test_mpi_gather_asField(self, flag_offscreen):
