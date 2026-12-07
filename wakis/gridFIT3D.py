@@ -63,6 +63,11 @@ class GridFIT3D(PlotMixin):
         stl_method="auto",
         load_from_h5=None,
         verbose=1,
+        *,
+        subpixel_smoothing=False,
+        subpixel_smoothing_factor=4,
+        subpixel_smoothing_threshold=0.3,
+        subpixel_smoothing_bool=True,
     ):
         """
         Class holding the grid information and STL importing/handling using PyVista.
@@ -125,6 +130,16 @@ class GridFIT3D(PlotMixin):
             Load grid from an h5 file previously saved with `save_to_h5`.
         verbose : int or bool, default 1
             Enable verbose output on the terminal. Use `verbose=2` for more detail.
+        subpixel_smoothing : bool, default False
+            Oversample non-vacuum STL solids around each staggered field sample.
+            Requires uniform axes and the rectilinear voxelizer.
+        subpixel_smoothing_factor : int, default 4
+            Even number of fine samples per cell width and axis.
+        subpixel_smoothing_threshold : float or None, default 0.3
+            Mark a sample inside when its occupied fraction exceeds this value.
+            None uses `1 / subpixel_smoothing_factor**3`.
+        subpixel_smoothing_bool : bool, default True
+            Retained for v0.8.0 compatibility. Fractional masks are unavailable.
 
         Attributes
         ----------
@@ -160,8 +175,7 @@ class GridFIT3D(PlotMixin):
             Each boolean Field has 3*Nx*Ny*Nz entries in component ordering.
             Primal masks sample electric edge midpoints and dual masks sample
             magnetic face centres, with matching coordinate metadata.
-            Inactive terminal storage planes are false. Subpixel smoothing
-            is not yet supported.
+            Inactive terminal storage planes are false.
         stl_solids, stl_materials, stl_colors : dict
             STL solid file paths, materials, and colors.
         (...)
@@ -171,6 +185,11 @@ class GridFIT3D(PlotMixin):
         self.logger = Logger()
         self.verbose = verbose
         self.use_mpi = use_mpi
+        self.subpixel_smoothing = subpixel_smoothing
+        self.subpixel_smoothing_factor = subpixel_smoothing_factor
+        self.subpixel_smoothing_threshold = subpixel_smoothing_threshold
+        if subpixel_smoothing and not subpixel_smoothing_bool:
+            raise NotImplementedError("Only boolean subpixel smoothing is supported.")
 
         # Grid data
         # generate from file
@@ -468,6 +487,9 @@ class GridFIT3D(PlotMixin):
                 stl_colors=self.stl_colors,
                 verbose=self.verbose,
                 stl_method=self.stl_method,
+                subpixel_smoothing=self.subpixel_smoothing,
+                subpixel_smoothing_factor=self.subpixel_smoothing_factor,
+                subpixel_smoothing_threshold=self.subpixel_smoothing_threshold,
             )
         return _grid
 
@@ -589,19 +611,25 @@ class GridFIT3D(PlotMixin):
                     "use 'auto' or 'legacy' for nonuniform grids."
                 )
 
-        # Voxelize rectilinear 2x reference grid for material allocation
-        if method == "voxelize_rectilinear":
-            widths = (self.dx, self.dy, self.dz)
-            # 2x grid: even indices are nodes, odd ones midpoints.
-            reference_volume = pv.ImageData(
-                dimensions=tuple(2 * n - 1 for n in (self.Nx, self.Ny, self.Nz)),
-                origin=(self.xmin, self.ymin, self.zmin),
-                spacing=tuple(axis[0] / 2 for axis in widths),
+        if self.subpixel_smoothing and method != "voxelize_rectilinear":
+            raise ValueError(
+                "Subpixel smoothing requires uniform rectilinear voxelization."
             )
 
-        # Non-uniform 2x RectilinearGrid for material allocation
+        if self.subpixel_smoothing:
+            factor = self.subpixel_smoothing_factor
+            if not isinstance(factor, (int, np.integer)) or factor < 2 or factor % 2:
+                raise ValueError(
+                    "subpixel_smoothing_factor must be a positive even integer."
+                )
+            threshold = self.subpixel_smoothing_threshold
+            if threshold is None:
+                threshold = 1 / int(factor) ** 3
+            if not 0 <= threshold < 1:
+                raise ValueError("subpixel_smoothing_threshold must be in [0, 1).")
+
         # Preserve nonuniform intervals by inserting their actual midpoints.
-        else:
+        if method == "legacy":
             refined_axes = []
             for nodes in (self.x, self.y, self.z):
                 refined = np.empty(2 * len(nodes) - 1)
@@ -618,13 +646,59 @@ class GridFIT3D(PlotMixin):
 
             # mark cells in stl [True == in stl, False == out stl]
             if method == "voxelize_rectilinear":
+                smooth = self.subpixel_smoothing and not np.array_equal(
+                    self.stl_materials[key], (1.0, 1.0, 0.0)
+                )
+                if smooth:
+                    spacing = (
+                        self.dx[0] / factor,
+                        self.dy[0] / factor,
+                        self.dz[0] / factor,
+                    )
+                    reference_volume = pv.ImageData(
+                        dimensions=tuple(
+                            n * factor for n in (self.Nx, self.Ny, self.Nz)
+                        ),
+                        origin=tuple(
+                            lo - (factor // 2 - 0.5) * step
+                            for lo, step in zip(
+                                (self.xmin, self.ymin, self.zmin), spacing
+                            )
+                        ),
+                        spacing=spacing,
+                    )
+                else:
+                    # Even indices are nodes, odd ones are midpoints.
+                    reference_volume = pv.ImageData(
+                        dimensions=tuple(
+                            2 * n - 1 for n in (self.Nx, self.Ny, self.Nz)
+                        ),
+                        origin=(self.xmin, self.ymin, self.zmin),
+                        spacing=(self.dx[0] / 2, self.dy[0] / 2, self.dz[0] / 2),
+                    )
+
                 # Perform solid voxelization and extract detected voxels mask
                 classified_grid = surf.voxelize_rectilinear(
-                    reference_volume=reference_volume, progress_bar=self.verbose > 1
+                    reference_volume=reference_volume,
+                    progress_bar=self.verbose > 1,
                 )
                 mask = np.asarray(classified_grid["mask"]).reshape(
                     reference_volume.dimensions, order="F"
                 )
+                if smooth:
+                    # Sum occupied samples in half cells, then join adjacent bins.
+                    mask = mask.reshape(
+                        2 * self.Nx,
+                        factor // 2,
+                        2 * self.Ny,
+                        factor // 2,
+                        2 * self.Nz,
+                        factor // 2,
+                    ).sum(axis=(1, 3, 5), dtype=np.min_scalar_type(int(factor) ** 3))
+                    mask = mask[:-1] + mask[1:]  # x
+                    mask = mask[:, :-1] + mask[:, 1:]  # y
+                    mask = mask[:, :, :-1] + mask[:, :, 1:]  # z
+                    mask = mask > (threshold * int(factor) ** 3)  # bool
 
             else:
                 # VTK's cell locator can classify points differently after
