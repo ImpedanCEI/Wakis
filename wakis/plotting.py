@@ -1618,7 +1618,7 @@ class PlotMixinGrid:
         Parameters
         ----------
         bounding_box : bool, optional
-            If True, adds a bounding box around the plotted geometry (default False).
+            If True, adds the simulation-domain bounding box (default False).
         show_grid : bool, optional
             If True, overlays the grid wireframe on the scene (default False).
         anti_aliasing : str or None, optional
@@ -1668,7 +1668,12 @@ class PlotMixinGrid:
             pl.enable_anti_aliasing(anti_aliasing)
 
         if bounding_box:
-            pl.add_bounding_box()
+            pl.add_mesh(
+                pv.Box(bounds=self.grid.bounds),
+                style="wireframe",
+                color="black",
+                name="domain_box",
+            )
 
         if show_grid:
             pl.add_mesh(

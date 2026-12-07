@@ -119,9 +119,22 @@ class Test3Dplotting:
             # pl.export_html(self.img_folder + "grid_inspect.html") # requires trame
 
     def test_grid_plot_solids(self, flag_offscreen):
-        # Plot only imported solids
-        global solver
-        solver.grid.plot_solids(
+        """Draw the domain bounds even when the STL occupies only part of it."""
+        grid = GridFIT3D(
+            -0.5,
+            0.5,
+            -0.5,
+            0.5,
+            -0.5,
+            0.75,
+            8,
+            8,
+            12,
+            stl_solids={"cavity": "tests/stl/007_vacuum_cavity.stl"},
+            stl_materials={"cavity": "vacuum"},
+            verbose=0,
+        )
+        plotter = grid.plot_solids(
             bounding_box=True,
             show_grid=False,
             opacity=1,
@@ -129,6 +142,10 @@ class Test3Dplotting:
             smooth_shading=False,
             off_screen=flag_offscreen,
         )
+        if flag_offscreen:
+            box = plotter.actors["domain_box"]
+            assert box.bounds == pytest.approx(grid.grid.bounds)
+            plotter.close()
 
     def test_grid_stl_mask(self, flag_offscreen):
         # Plot STL solid masks in the grid
