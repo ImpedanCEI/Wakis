@@ -13,7 +13,7 @@ sd_hide_title: true
 
 * Wake potential and impedance calculations for particle beams with different relativistic $\beta$
 * Material tensors: permittivity $\varepsilon$, permeability $\mu$, conductivity $\sigma$. Possibility of anisotropy.
-* CAD geometry importer (`STL` & `STEP` format) for embedded boundaries and material regions, based on [`pyvista`](https://github.com/pyvista/pyvista), with sub-cell smoothing
+* STL geometry import with PyVista, upgraded in v0.9.0 with staggered material masks and automatic meshing.
 * Boundary conditions: PEC, PMC, periodic, first-order Mur ABC (`abc`), PML, and CPML
 * Different time-domain sources: particle beam, planewave, gaussian wavepacket
 * 100% python, fully exposed API (material tensors, fields $E$, $H$, $J$). Matrix operators based on `numpy` and `scipy.sparse` routines ensure fast calculations.

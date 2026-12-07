@@ -8,7 +8,7 @@ import os
 import numpy as np
 import pyvista as pv
 
-from wakis import GridFIT3D, SolverFIT3D, WakeSolver
+from wakis import Field, GridFIT3D, SolverFIT3D, WakeSolver
 from wakis.field_monitors import FieldMonitor
 
 # ---------- Domain setup ---------
@@ -29,7 +29,7 @@ stl_materials = {
 solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, zmin, zmax = solids.bounds
 
-# Number of mesh cells
+# Number of grid nodes
 Nx = 40
 Ny = 40
 Nz = 141
@@ -56,7 +56,7 @@ grid = GridFIT3D(
 
 # ------------ Beam source & Wake ----------------
 # Beam parameters
-sigmaz = 10e-2  # [m] -> 2 GHz
+sigmaz = 10e-2  # RMS bunch length [m]
 q = 1e-9  # [C]
 beta = 1.0  # beam beta
 xs = 0.0  # x source position [m]
@@ -65,9 +65,9 @@ xt = 0.0  # x test position [m]
 yt = 0.0  # y test position [m]
 # [DEFAULT] tinj = 8.53*sigmaz/c_light  # injection time offset [s]
 
-# Simualtion
+# Simulation
 wakelength = 10.0  # [m]
-add_space = 10  # no. cells to skip from boundaries - removes BC artifacts
+skip_cells = 10  # no. cells to skip from boundaries - removes BC artifacts
 
 wake = WakeSolver(
     q=q,
@@ -77,13 +77,12 @@ wake = WakeSolver(
     ysource=ys,
     xtest=xt,
     ytest=yt,
-    add_space=add_space,
+    skip_cells=skip_cells,
     results_folder="005_results/",
-    Ez_file="005_results/005_Ez.h5",
 )
 
 # ----------- Solver & Simulation ----------
-# boundary conditions``
+# Boundary conditions
 bc_low = ["pec", "pec", "pec"]
 bc_high = ["pec", "pec", "pec"]
 
@@ -94,7 +93,6 @@ solver = SolverFIT3D(
     wake,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
     bg="pec",  # Background material
 )
 
@@ -103,20 +101,23 @@ monitor = FieldMonitor(
     frequencies=[0.549e9]
 )  # we assume we already found the fundamental mode frequency
 
-# Solver run
+# Solver run with on-the-fly plots
+plot_kwargs = solver.get_plotting_kwargs("plot2D")
+plot_kwargs["title"] = "005_results/Ez"
+print("On-the-fly plotting keyword arguments (kwargs)")
+print(plot_kwargs)
+
+print("[*] Display electric field snapshots during the wakefield simulation")
 solver.wakesolve(
     wakelength=wakelength,
-    add_space=add_space,
     plot=True,  # turn False for speedup
     plot_every=30,
     plot_until=3000,
-    use_field_monitor=True,  # argument for if to use field monitor
+    plot_func=solver.plot2D,  # Default
+    use_field_monitor=True,  # Enable the field monitor
     field_monitor=monitor,  # add field monitor
+    **plot_kwargs,
 )
-
-results_folder = "005_results/"
-if not os.path.exists(results_folder):
-    os.mkdir(results_folder)
 
 freq_field = monitor.get_components()
 np.savez(
@@ -126,14 +127,12 @@ np.savez(
     Ez=freq_field["Ez"],
 )
 
-Ez = freq_field["Ez"][0]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)  #
-
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
+# Use the primal coordinates to display the physical Ez samples.
+phasor = Field(grid.Nx, grid.Ny, grid.Nz, coordinates=grid.primal_coords)
+for frequency, ez in zip(monitor.frequencies, freq_field["Ez"]):
+    print(f"[*] Display Re(Ez) at {frequency / 1e9:.3f} GHz")
+    phasor[:, :, :, "z"] = ez.real
+    clim = np.percentile(np.abs(ez.real[:, :, :-1]), 99) * np.array([-1, 1])
+    phasor.inspect3D(
+        field="z", grid=grid, xmax=0.0, zmax=0.0, cmap="inferno", clim=clim
+    )
