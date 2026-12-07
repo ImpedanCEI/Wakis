@@ -220,14 +220,14 @@ Wakis also supports spatially varying media and embedded materials from CAD impo
 
 ### 🕒 Time-Stepping Routine
 
-Wakis uses the **Leapfrog scheme**, a second-order accurate and explicit time integrator. This method updates the magnetic and electric fields in a staggered fashion:
+Wakis uses explicit leapfrog time stepping. The magnetic field advances first, then the electric field uses the updated magnetic field. Here $\mathbf j_{\mathrm{src}}^{n+1/2}$ is the source current density for the electric update.
 
 $$
 \begin{align}
-\mathbf{h}^{n+1} &= \mathbf{h}^n - \Delta t \, \widetilde{\mathbf{D}}_s \, \mathbf{M}_\mu^{-1} \, \mathbf{D}_A^{-1} \, \mathbf{C} \, \mathbf{e}^{n+0.5} \tag{3a} \\[6pt]
-\mathbf{e}^{n+1.5} &= \mathbf{e}^{n+0.5} + \Delta t \, \mathbf{D}_s \, \widetilde{\mathbf{M}}_\varepsilon^{-1} \, \widetilde{\mathbf{D}}_A^{-1} \, \widetilde{\mathbf{C}} \, \mathbf{h}^n
-- \widetilde{\mathbf{M}}_\varepsilon^{-1} \, \mathbf{j}_{\text{src}}^n
-- \widetilde{\mathbf{M}}_\varepsilon^{-1} \, \widetilde{\mathbf{M}}_\sigma \, \mathbf{e}^{n+0.5} \tag{3b}
+\mathbf{h}^{n+1/2} &= \mathbf{h}^{n-1/2} - \Delta t \, \mathbf{D}_A^{-1} \mathbf{M}_\mu^{-1} \mathbf{C}\mathbf{D}_s \, \mathbf{e}^n \tag{3a} \\[6pt]
+\mathbf{e}^{n+1} &= \mathbf{e}^n + \Delta t \, \mathbf{M}_\varepsilon^{-1}
+\left[\widetilde{\mathbf{D}}_A^{-1} \mathbf{C}^{T} \widetilde{\mathbf{D}}_s \, \mathbf{h}^{n+1/2}
+- \mathbf{j}_{\text{src}}^{n+1/2} - \mathbf{M}_\sigma \, \mathbf{e}^n\right]. \tag{3b}
 \end{align}
 $$
 
