@@ -62,6 +62,47 @@ def test_thin_layer_inside_edge(tmp_path):
         np.testing.assert_allclose(eps, 1.0)
 
 
+def test_thin_conductor_fill(tmp_path):
+    """A PEC plate of 30% of a cell lies between the node planes x = 0.4 and
+    0.5 and spans the whole cross-section, so every node is in vacuum. One E
+    DOF per edge cannot resolve the plate, so the cells around it are filled
+    with PEC: the tangential E on both node planes is eliminated and the
+    plate closes the box. A field started left of the plate never reaches
+    the right half (without the fill the plate is transparent)."""
+    x0 = 0.42  # inside the cell [0.4, 0.5]
+    pv.Box(bounds=(x0, x0 + 0.03, -1, 2, -1, 2)).triangulate().save(
+        tmp_path / "plate.stl"
+    )
+    with pytest.warns(UserWarning, match="thinner than the mesh"):
+        grid = GridFIT3D(
+            *(0, 1) * 3,
+            11,
+            11,
+            11,
+            stl_solids={"plate": str(tmp_path / "plate.stl")},
+            stl_materials={"plate": "pec"},
+            geometry_mode="conformal",
+            verbose=0,
+        )
+    assert not grid.region_ids["primal"].any()
+    solver = SolverFIT3D(
+        grid, bc_low=["pec"] * 3, bc_high=["pec"] * 3, use_stl=True, verbose=0
+    )
+    for d in "yz":
+        assert not solver.ieps.to_matrix(d)[4:6, 1:-1, 1:-1].any()
+
+    # Random E on the active edges left of the plate (i < 4), then leapfrog.
+    i = np.arange(3 * solver.N) % solver.N % grid.Nx
+    active = solver.ieps.toarray() != 0
+    rng = np.random.default_rng(0)
+    solver.E.fromarray(rng.standard_normal(3 * solver.N) * active * (i < 4))
+    for _ in range(200):
+        solver.one_step()
+    E = solver.E.toarray()
+    assert np.abs(E[i < 4]).max() > 0.1
+    assert not E[i >= 5].any()
+
+
 def test_lossy_interface_on_node_plane(tmp_path):
     """A lossy box ends on the node planes z = +-0.7; in single precision its
     faces lie 1.2e-7 of an edge inside them, so the edges from 0.6 to 0.7

@@ -15,7 +15,7 @@ from scipy.sparse import diags, hstack, vstack
 
 from .boundaries import BCsMixin
 from .conformal.materials import conformal_materials, region_material_table
-from .conformal.metrics import conductor_cuts, cut_metrics
+from .conformal.metrics import conductor_cuts, cut_metrics, thin_conductor_fill
 from .conformal.stabilization import (
     area_floor,
     eliminate_small_edges,
@@ -266,6 +266,14 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         if use_stl and conformal:
             # From here on, self.L and self.iA are the cut primal metrics.
             edge, edge_fraction, face, face_fraction, _ = conductor_cuts(self.grid)
+            # Cells around conductor sheets thinner than a cell are filled
+            # (eliminated in _apply_stl_materials_conformal); their cut
+            # faces would otherwise still lower the stable time step.
+            self.filled_edges, filled_faces = thin_conductor_fill(self.grid)
+            keep = ~np.isin(edge, self.filled_edges)
+            edge, edge_fraction = edge[keep], edge_fraction[keep]
+            keep = ~np.isin(face, filled_faces)
+            face, face_fraction = face[keep], face_fraction[keep]
             face_fraction, floored = area_floor(
                 face_fraction, self.conformal_area_floor
             )
@@ -964,6 +972,15 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
                 1.0 / (materials["mu_r"][direction] * mu_0),
             )
             setattr(self.sigma, f"field_{direction}", materials["sigma"][direction])
+
+        # Edges of the cells filled at thin conductor sheets
+        # (conformal.metrics.thin_conductor_fill) lie inside the conductor.
+        self.ieps.array[self.filled_edges] = 0.0
+        if self.verbose and len(self.filled_edges):
+            print(
+                f"    * {len(self.filled_edges)} edges filled with conductor at "
+                "conductor features thinner than a cell."
+            )
 
         self.eliminated_edges = eliminate_small_edges(self.ieps, self._small_cut_edges)
         self.n_edges_eliminated = len(self.eliminated_edges)
