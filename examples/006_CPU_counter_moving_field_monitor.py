@@ -3,96 +3,51 @@
 # Copyright (c) CERN, 2024.                   #
 # ########################################### #
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pyvista as pv
-import trimesh
 
-from wakis import GridFIT3D, SolverFIT3D, WakeSolver
+from wakis import Field, GridFIT3D, SolverFIT3D, WakeSolver
 from wakis.field_monitors import FieldMonitor
 
-# ---------- Geometry Parameters (in mm) ----------
+# ---------- Geometry parameters (in m) ----------
 rc = 100e-3  # Cavity radius
 rp = 10e-3  # Beam pipe radius
-L = 60e-3  # Cavity lengt# #
+L = 60e-3  # Cavity length
 l = 10e-3  # Beam pipe length
-shell_thickness = 1e-3  # Shell thickness (e.g., 5 mm metal wall)
-extra_shell = 1e-3
+shell_thickness = 1e-3  # Shell thickness
+pipe_length = L + 2 * l
+cylinder_options = dict(direction=(0, 0, 1), resolution=128)
 
-cavity = trimesh.creation.cylinder(radius=rc, height=L, sections=128)
+# Assign the lossy envelope first, then overwrite its interior with vacuum.
+cylinders = {
+    "outer_pipe": pv.Cylinder(
+        radius=rp + shell_thickness, height=pipe_length, **cylinder_options
+    ),
+    "outer_chamber": pv.Cylinder(
+        radius=rc + shell_thickness, height=L + 2 * shell_thickness, **cylinder_options
+    ),
+    "pipe": pv.Cylinder(radius=rp, height=pipe_length, **cylinder_options),
+    "cavity": pv.Cylinder(radius=rc, height=L, **cylinder_options),
+}
+stl_solids = {name: f"data/hollow_{name}.stl" for name in cylinders}
+for name, surface in cylinders.items():
+    surface.triangulate().clean().save(stl_solids[name])
 
-
-pipe_left = trimesh.creation.cylinder(radius=rp, height=l, sections=128)
-pipe_left.apply_translation([0, 0, -L / 2 - l / 2])
-
-pipe_right = trimesh.creation.cylinder(radius=rp, height=l, sections=128)
-pipe_right.apply_translation([0, 0, L / 2 + l / 2])
-
-# Combine into one vacuum structure
-solid_cavity = trimesh.util.concatenate([pipe_left, cavity, pipe_right])
-
-# ---------- Outer Shell with Hollow Pipe Ends ----------
-# Create outer shell for the cavity
-rc_outer = rc + shell_thickness
-rp_outer = rp + shell_thickness
-
-shell_cavity = trimesh.creation.cylinder(
-    radius=rc_outer, height=L + shell_thickness * 2, sections=128
-)
-shell_cavity = trimesh.boolean.difference([shell_cavity, cavity], engine="manifold")
-shell_hole = trimesh.creation.cylinder(
-    radius=rp_outer, height=L + shell_thickness * 2, sections=128
-)
-shell_cavity = trimesh.boolean.difference([shell_cavity, shell_hole], engine="manifold")
-
-
-# Hollow beam pipes (outer shell - inner hole)
-outer_pipe_left = trimesh.creation.cylinder(radius=rp_outer, height=l, sections=128)
-inner_pipe_left = trimesh.creation.cylinder(
-    radius=rp, height=l + extra_shell, sections=128
-)
-
-hollow_pipe_left = trimesh.boolean.difference(
-    [outer_pipe_left, inner_pipe_left], engine="manifold"
-)
-hollow_pipe_left.apply_translation([0, 0, -L / 2 - l / 2])
-
-outer_pipe_right = trimesh.creation.cylinder(radius=rp_outer, height=l, sections=128)
-inner_pipe_right = trimesh.creation.cylinder(
-    radius=rp, height=l + extra_shell, sections=128
-)
-
-hollow_pipe_right = trimesh.boolean.difference(
-    [outer_pipe_right, inner_pipe_right], engine="manifold"
-)
-hollow_pipe_right.apply_translation([0, 0, L / 2 + l / 2])
-
-# Combine into one outer shell structure
-solid_shell = trimesh.util.concatenate(
-    [hollow_pipe_left, shell_cavity, hollow_pipe_right]
-)
-
-
-# Save meshes as STL
-solid_cavity.export("./data/hollow_cavity.stl")
-solid_shell.export("./data/hollow_shell.stl")
-
-# Geometry & Materials
-solid_1 = "./data/hollow_cavity.stl"
-solid_2 = "./data/hollow_shell.stl"
-stl_solids = {"cavity": solid_1, "shell": solid_2}
-
+lossy_metal = [1e3, 1.0, 1e3]  # [eps_r, mu_r, sigma[S/m]]
 stl_materials = {
+    "outer_pipe": lossy_metal,
+    "outer_chamber": lossy_metal,
+    "pipe": "vacuum",
     "cavity": "vacuum",
-    "shell": [1e3, 1.0, 1e3],  # [eps_r, mu_r, sigma[S/m]]
 }
 
-# Extract domain bounds from geometry
-solids = pv.read(solid_1) + pv.read(solid_2)
-xmin, xmax, ymin, ymax, zmin, zmax = solids.bounds
+# ------------ Building the simulation grid ----------------
+xmin, xmax, ymin, ymax, zmin, zmax = pv.MultiBlock(cylinders).bounds
 
-# Number of mesh cells
-Nx = 107
-Ny = 107
+# Number of grid nodes
+Nx = 52
+Ny = 52
 Nz = 41
 
 # set grid and geometry
@@ -116,7 +71,7 @@ grid = GridFIT3D(
 
 # ------------ Beam source & Wake ----------------
 # Beam parameters
-sigmaz = 20e-3  # [m] -> 2 GHz
+sigmaz = 20e-3  # RMS bunch length [m]
 q = 4.5e-8  # [C]
 beta = 1.0  # beam beta
 xs = 0.0  # x source position [m]
@@ -124,9 +79,9 @@ ys = 0.0  # y source position [m]
 xt = 0.0  # x test position [m]
 yt = 0.0  # y test position [m]
 
-# Simualtion
-wakelength = 100.0  # [m]
-add_space = 10  # no. cells to skip from boundaries - removes BC artifacts
+# Simulation
+wakelength = 10.0  # [m]
+skip_cells = 10  # no. cells to skip from boundaries - removes BC artifacts
 
 wake = WakeSolver(
     q=q,
@@ -136,14 +91,14 @@ wake = WakeSolver(
     ysource=ys,
     xtest=xt,
     ytest=yt,
-    add_space=add_space,
+    skip_cells=skip_cells,
     counter_moving=True,
     results_folder="006_results/",
     Ez_file="006_results/006_Ez.h5",
 )
 
 # ----------- Solver & Simulation ----------
-# boundary conditions``
+# Boundary conditions
 bc_low = ["pec", "pec", "pec"]
 bc_high = ["pec", "pec", "pec"]
 
@@ -168,22 +123,26 @@ solver = SolverFIT3D(
     wake,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
     bg="pec",  # Background material
 )
+print("[*] Display the inverse permittivity")
 solver.ieps.inspect()
 
 # Solver run
 solver.wakesolve(
     wakelength=wakelength,
-    add_space=add_space,
     plot=False,  # turn False for speedup
     plot_every=30,
     plot_until=3000,
     use_field_monitor=True,
     field_monitor=monitor,
 )
+
+
+# ------------ Plotting of results ----------------
+print("[*] Display the inverse permittivity")
 solver.ieps.inspect()
+plt.show(block=True)
 
 freq_field = monitor.get_components()
 np.savez(
@@ -193,57 +152,12 @@ np.savez(
     Ez=freq_field["Ez"],
 )
 
-Ez = freq_field["Ez"][0]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
-
-Ez = freq_field["Ez"][1]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
-
-Ez = freq_field["Ez"][2]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
-
-Ez = freq_field["Ez"][3]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
-
-Ez = freq_field["Ez"][4]  # Z field at the first frequency (only frequency in our case)
-Ez_flat = np.reshape(Ez, solver.N)
-
-solver.grid.grid.cell_data["Ez_mag"] = np.real(Ez_flat)
-# interactive slice
-pl = pv.Plotter()
-pl.add_mesh_clip_plane(
-    solver.grid.grid, scalars="Ez_mag", cmap="inferno", show_scalar_bar=True
-)
-pl.show()
+# Use the primal coordinates to display the physical Ez samples.
+phasor = Field(grid.Nx, grid.Ny, grid.Nz, coordinates=grid.primal_coords)
+for frequency, ez in zip(monitor.frequencies, freq_field["Ez"]):
+    print(f"[*] Display Re(Ez) at {frequency / 1e9:.3f} GHz")
+    phasor[:, :, :, "z"] = ez.real
+    clim = np.percentile(np.abs(ez.real[:, :, :-1]), 99) * np.array([-1, 1])
+    phasor.inspect3D(
+        field="z", grid=grid, xmax=0.0, zmax=0.0, cmap="inferno", clim=clim
+    )
