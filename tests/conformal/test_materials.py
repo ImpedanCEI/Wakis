@@ -132,9 +132,10 @@ def test_lossy_interface_on_node_plane(tmp_path):
 
 @pytest.mark.parametrize("rod_type", ["pec", "normal"])
 def test_wall_conductivity(pillbox_stls, rod_type):
-    """A rod with sigma > 0 in the pillbox. As a PEC wall, its DOFs are
-    eliminated: the conductivity update stays off and the time step keeps
-    its CFL value. As a normal (lossy) material it switches the update on."""
+    """A rod in the pillbox. As a PEC wall, its DOFs are eliminated: the
+    conductivity update stays off and the time step keeps its CFL value. As
+    a normal lossy material (sigma > 0) it switches the update on."""
+    rod = "pec" if rod_type == "pec" else [1.0, 1.0, 1e3]
     grid = GridFIT3D(
         -1.1 * R,
         1.1 * R,
@@ -146,9 +147,8 @@ def test_wall_conductivity(pillbox_stls, rod_type):
         9,
         5,
         stl_solids=pillbox_stls,
-        stl_materials={"cavity": [1.0, 1.0, 0.0], "rod": [1.0, 1.0, 1e3]},
-        stl_material_types={"cavity": "normal", "rod": rod_type},
-        bg_material_type="pec",
+        stl_materials={"cavity": [1.0, 1.0, 0.0], "rod": rod},
+        bg_material="pec",
         geometry_mode="conformal",
         stl_method="legacy",
         verbose=0,

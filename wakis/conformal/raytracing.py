@@ -452,7 +452,7 @@ def _trace_edges(grid, grid_type, direction, surfaces, facet_planes, alpha_toler
 
     Primal grid: all lines and edges. Dual grid: only edges between two
     different normal materials, and only the lines holding them; dual
-    intersections serve the effective materials only, PEC/SIBC walls
+    intersections serve the effective materials only, PEC walls
     never cut the dual metric. Each line is resolved right after it is
     traced, so only the represented crossings are kept.
 

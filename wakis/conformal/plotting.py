@@ -8,7 +8,7 @@ Plots of the conformal geometry on the FIT mesh.
 
 ``plot_mesh_materials`` (``SolverFIT3D.plot_mesh_materials``) shows one grid
 plane with the mesh, the effective material of every face, the cut faces and
-edges at PEC/SIBC walls, the stabilization and the geometry diagnostics. It
+edges at PEC walls, the stabilization and the geometry diagnostics. It
 works for staircase grids as well, which show uncut cells only.
 """
 

@@ -100,7 +100,7 @@ def test_plot_mesh_materials_diagnostics(tmp_path):
                 key: str(tmp_path / f"{key}.stl") for key in ("cav", "slab", "box")
             },
             stl_materials={"cav": "vacuum", "slab": [3, 1, 0], "box": [2, 1, 0]},
-            bg_material_type="pec",
+            bg_material="pec",
             geometry_mode="conformal",
             verbose=0,
         )

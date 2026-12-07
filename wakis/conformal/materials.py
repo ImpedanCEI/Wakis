@@ -8,7 +8,7 @@ Effective materials of the conformal geometry.
 
 Every FIT DOF takes the material of its edge, and at cut edges and faces an
 effective material from the measured cut data, which takes precedence over
-the node classification: at PEC/SIBC walls the series value over the
+the node classification: at PEC walls the series value over the
 normal parts of an edge (the material of the normal part of a face), and
 at normal-normal interfaces the diagonal average of the series (harmonic)
 value along the DOF edge and the parallel (arithmetic) value over its face,
@@ -239,7 +239,7 @@ def conformal_materials(grid, region_values):
     Every DOF first takes the material of its edge endpoints (primal edges
     for E, dual edges for H): the region material if both lie in one region,
     the mean over the normal-material endpoints otherwise, and a conductor
-    (eps_r = inf) if both lie in PEC/SIBC. Measured cut data takes
+    (eps_r = inf) if both lie in PEC. Measured cut data takes
     precedence over the endpoints: a cut E edge with a part in normal
     materials takes the series value over these parts, also between two
     conductor nodes (a gap thinner than a cell stays open); only E edges
@@ -310,7 +310,7 @@ def conformal_materials(grid, region_values):
             assign(materials[name][direction], dof[is_open], series[is_open])
         fully_conductor[np.unravel_index(dof[is_open], shape, order="F")] = False
 
-        # Interior PEC/SIBC electric DOFs are eliminated through ieps = 0.
+        # Interior PEC electric DOFs are eliminated through ieps = 0.
         materials["eps_r"][direction][fully_conductor] = np.inf
         materials["sigma"][direction][fully_conductor] = 0.0
 

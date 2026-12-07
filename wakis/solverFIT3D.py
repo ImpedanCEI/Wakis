@@ -226,7 +226,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
                     "different values; set it on the grid only."
                 )
             # The conformal cuts were traced with the grid's background type.
-            grid_type = grid.bg_material_type or "normal"
+            grid_type = grid.region_material_types[0]
             if grid.geometry_mode == "conformal" and (grid_type == "pec") != bool(
                 np.isinf(material_values(bg)[0])
             ):
@@ -251,7 +251,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         self.x, self.y, self.z = self.grid.x, self.grid.y, self.grid.z
         self.tx, self.ty, self.tz = self.grid.tx, self.grid.ty, self.grid.tz
 
-        # Conformal PEC/SIBC cuts modify only the primal metrics (edge
+        # Conformal PEC cuts modify only the primal metrics (edge
         # lengths L and face areas A), as in Dey-Mittra-type schemes. The
         # dual metrics tL and itA keep their full grid values: cutting them
         # as well removes the conductor volume twice, which lowers the
@@ -939,9 +939,9 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             eps = self.stl_materials[key][0] * eps_0
             sigma = self.stl_materials[key][2]
 
-            # PEC and SIBC walls are conductors in the volumetric assignment:
-            # their DOFs are eliminated, so their conductivity never enters
-            # the field update.
+            # PEC walls are conductors in the volumetric assignment: their
+            # DOFs are eliminated, so their conductivity never enters the
+            # field update.
             if self.region_material_types[self.grid.region_key_to_id[key]] != "normal":
                 continue
 

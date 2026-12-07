@@ -4,7 +4,7 @@
 # ########################################### #
 
 """
-Cut primal metrics at PEC/SIBC walls (``wakis.conformal.metrics``).
+Cut primal metrics at PEC walls (``wakis.conformal.metrics``).
 """
 
 import numpy as np
@@ -37,7 +37,6 @@ def test_cut_metrics_tilted_wall(tmp_path, engine):
         z=nodes[2],
         stl_solids={"wall": path},
         stl_materials={"wall": "pec"},
-        stl_material_types={"wall": "pec"},
         geometry_mode="conformal",
         stl_method="legacy",
         verbose=0,

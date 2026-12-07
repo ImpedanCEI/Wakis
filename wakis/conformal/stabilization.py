@@ -6,7 +6,7 @@
 """
 Small cut-cell treatment of the conformal geometry.
 
-Faces cut by a PEC/SIBC wall with a small area fraction lower the stable
+Faces cut by a PEC wall with a small area fraction lower the stable
 time step. The area floor (``GridFIT3D(conformal_stabilization=
 "area_floor")``) raises their fraction to a minimum value, a constant-floor
 form of the area limitation of Benkler et al. (2006), and removes nearly
@@ -90,7 +90,7 @@ def eliminate_small_edges(ieps, small_edges):
     """
     Area-floor treatment: remove nearly covered conductor-cut edges.
 
-    Primal edges cut by a PEC/SIBC wall whose active fraction is below the
+    Primal edges cut by a PEC wall whose active fraction is below the
     minimum edge fraction are treated as inside the conductor (ieps = 0).
     With raised face areas, such edges would otherwise couple only weakly
     to the field and form spurious low-frequency modes. Modifies ``ieps``

@@ -14,18 +14,17 @@ grid = GridFIT3D(xmin, xmax, ymin, ymax, zmin, zmax,
                 stl_solids=stl_solids,
                 stl_materials=stl_materials,
                 geometry_mode='conformal',
-                stl_material_types={'cavity': 'normal'},  # 'normal' or 'pec'
                 bg_material='pec',  # background; the solver takes it from the grid
                 conformal_stabilization='area_floor',
                 )
 ```
 
-- `stl_material_types` tells the grid which solids are PEC walls; solids with the `'pec'` material are detected automatically. `bg_material` sets the background material on the grid (a material key or `[eps_r, mu_r, sigma]`); `SolverFIT3D` takes it from there and needs no `bg`. Its type is inferred like that of the solids (PEC for `eps_r = inf`).
+- Solids and background with a PEC material (`'pec'`, i.e. `eps_r = inf`) are PEC walls that cut the mesh; all other materials are normal materials with effective values at their interfaces. `bg_material` sets the background material on the grid (a material key or `[eps_r, mu_r, sigma]`); `SolverFIT3D` takes it from there and needs no `bg`.
 - Very small cut cells at PEC walls lower the stable timestep. `conformal_stabilization='area_floor'` limits this and is recommended whenever PEC walls cut through the cells.
 - Layers thinner than a cell enter the cut edge lengths and the averaged materials along the edges, but the face areas use at most one interface per edge. Such structures and inconsistent STL crossings (e.g. open surfaces) are reported in a warning; `solver.plot_mesh_materials()` shows where they are.
 - PEC sheets thinner than a cell (e.g. bellows convolutions or RF fingers) are closed by filling the cells around them with PEC, like a staircase wall one cell thick; the solver reports the number of filled edges with `verbose`. Objects thinner than a cell in at least two directions that lie between the grid lines (thin wires, small particles) are not detected: refine the mesh around them, e.g. with `use_mesh_refinement=True` or `snap_points`.
 - `conformal_method` selects how the intersections are computed; the default `'raytracing'` intersects the grid lines exactly with the STL triangles.
-- Surface impedance walls (SIBC) are not supported yet: the material types are `'normal'` and `'pec'`.
+- Surface impedance walls (SIBC) are not supported yet: lossy metals are normal materials.
 
 The notebook `004_Conformal-geometry.ipynb` walks through a complete example and compares it with the staircase geometry.
 

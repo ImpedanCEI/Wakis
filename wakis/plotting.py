@@ -1594,7 +1594,7 @@ class PlotMixinSolver:
 
         - ``"primal"``: primal faces in the plane, coloured by the
           permeability ``mu_r`` of the magnetic DOF through the face. In
-          conformal mode, faces cut by a PEC/SIBC wall are coloured only in
+          conformal mode, faces cut by a PEC wall are coloured only in
           their part in the normal material (the conductor part is grey),
           and the primal edges are drawn dark only up to the wall. Faces
           without any active edge are grey (inside PEC); edges and edge parts
@@ -1659,7 +1659,7 @@ class PlotMixinSolver:
 
         Notes
         -----
-        Hatched faces are cut by a PEC/SIBC wall but have no resolved cut
+        Hatched faces are cut by a PEC wall but have no resolved cut
         polygon (e.g. two cuts in one face); the solver keeps their full
         area. Conductivity is shown on a logarithmic scale, with sigma = 0
         in white.

@@ -12,7 +12,7 @@ alone, so the engines are interchangeable.
 
 - ``intersections``: shared cut data, face split and diagnostics
 - ``raytracing``: engine, exact VTK line-triangle intersections
-- ``metrics``: cut primal edge lengths and face areas at PEC/SIBC walls
+- ``metrics``: cut primal edge lengths and face areas at PEC walls
 - ``stabilization``: small cut-cell treatment (area floor)
 - ``materials``: effective materials at cut edges and faces
 - ``plotting``: mesh and material view of a grid plane

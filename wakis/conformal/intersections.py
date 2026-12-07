@@ -40,6 +40,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..materials import inferred_material_type
+
 
 @dataclass
 class EdgeFractions:
@@ -158,15 +160,16 @@ class EdgeIntersections:
             )
 
 
-def solid_ids(stl_keys, stl_material_types, bg_material_type):
+def solid_ids(stl_keys, stl_materials, bg_material):
     """
     Number the background and the STL solids for the conformal engines.
 
     Solid ID 0 is the background; the STL solids get IDs 1, 2, ... in the
     order of ``stl_keys``, which is also their precedence (later solids
-    overwrite earlier ones). A background without ``bg_material_type`` is
-    treated as normal (the solver rejects a conductor background then).
-    Users keep working with the STL keys.
+    overwrite earlier ones). The material type of each ID follows from its
+    material (``inferred_material_type``: "pec" for eps_r = inf, else
+    "normal"); a background without ``bg_material`` is normal. Users keep
+    working with the STL keys.
 
     Returns
     -------
@@ -176,11 +179,13 @@ def solid_ids(stl_keys, stl_material_types, bg_material_type):
     """
     region_id_to_key = {0: None}
     region_key_to_id = {}
-    region_material_types = {0: bg_material_type or "normal"}
+    region_material_types = {
+        0: "normal" if bg_material is None else inferred_material_type(bg_material)
+    }
     for region_id, key in enumerate(stl_keys, start=1):
         region_id_to_key[region_id] = key
         region_key_to_id[key] = region_id
-        region_material_types[region_id] = stl_material_types[key]
+        region_material_types[region_id] = inferred_material_type(stl_materials[key])
     return region_id_to_key, region_key_to_id, region_material_types
 
 
@@ -213,17 +218,17 @@ def node_region_ids(grid):
 def region_type_flags(grid):
     """
     Boolean arrays indexed by region ID: normal material, and conductor
-    (PEC or SIBC).
+    (PEC).
     """
     types = np.array(
         [grid.region_material_types[r] for r in range(len(grid.region_id_to_key))]
     )
-    return types == "normal", (types == "pec") | (types == "sibc")
+    return types == "normal", types == "pec"
 
 
 def is_conductor_region(grid, region_id):
-    """Whether the region is a conductor (PEC or SIBC)."""
-    return grid.region_material_types[region_id] in ("pec", "sibc")
+    """Whether the region is a conductor (PEC)."""
+    return grid.region_material_types[region_id] == "pec"
 
 
 def edge_region_ids(grid, grid_type, direction):

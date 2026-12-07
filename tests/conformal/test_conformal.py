@@ -28,7 +28,6 @@ from .helpers import (
         # inferred (PEC for eps_r = inf).
         (dict(bg_material="pec"), None, ("pec", np.inf)),
         (dict(bg_material=[2.0, 1.0, 0.0]), None, ("normal", 2.0)),
-        (dict(bg_material_type="pec"), None, ("pec", np.inf)),
         (dict(), None, ("normal", 1.0)),
         # Given twice: allowed only if it agrees.
         (dict(bg_material="pec"), "pec", ("pec", np.inf)),
@@ -36,19 +35,14 @@ from .helpers import (
         # Solver only: must match the type the conformal cuts were traced with.
         (dict(), "vacuum", ("normal", 1.0)),
         (dict(), "pec", None),
-        (dict(bg_material_type="normal"), "pec", None),
-        # Type and material contradict each other.
-        (dict(bg_material="vacuum", bg_material_type="pec"), None, None),
         (dict(bg_material="unknown_material"), None, None),
-        # Surface impedance walls are not supported yet.
-        (dict(bg_material_type="sibc"), None, None),
     ],
 )
 def test_background(grid_background, solver_bg, expected):
     """The background is set once, on the grid (bg_material, with its type
-    inferred or given by bg_material_type), and the solver takes it from
-    there. A background also given to the solver must agree with the grid;
-    otherwise grid or solver raise."""
+    inferred from the material), and the solver takes it from there. A
+    background also given to the solver must agree with the grid; otherwise
+    grid or solver raise."""
 
     def build():
         grid = GridFIT3D(
@@ -64,22 +58,8 @@ def test_background(grid_background, solver_bg, expected):
             build()
         return
     grid, solver = build()
-    assert (grid.bg_material_type or "normal") == expected[0]
+    assert grid.region_material_types[0] == expected[0]
     assert solver.eps_bg / epsilon_0 == pytest.approx(expected[1])
-
-
-def test_sibc_not_supported(pillbox_stls):
-    """Surface impedance walls are not supported yet: an STL solid typed
-    "sibc" is rejected instead of being treated as PEC."""
-    with pytest.raises(ValueError, match="surface impedance"):
-        GridFIT3D(
-            0, 1, 0, 1, 0, 1, 3, 3, 3,
-            stl_solids={"cavity": pillbox_stls["cavity"]},
-            stl_materials={"cavity": [1.0, 1.0, 5.8e7]},
-            stl_material_types={"cavity": "sibc"},
-            geometry_mode="conformal",
-            verbose=0,
-        )  # fmt: skip
 
 
 def test_grid_h5_without_stl_tol(tmp_path):

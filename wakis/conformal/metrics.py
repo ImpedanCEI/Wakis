@@ -6,7 +6,7 @@
 """
 Cut primal metrics of the conformal geometry.
 
-At PEC/SIBC walls the primal edge lengths ``L`` and face areas ``A`` keep
+At PEC walls the primal edge lengths ``L`` and face areas ``A`` keep
 only their part in the normal material (Dey and Mittra); the dual metrics
 are never cut. Normal-normal interfaces keep their grid metric and are
 handled through the effective materials (``materials.py``).
@@ -45,7 +45,7 @@ def _normal_share(grid, keys, regions, fractions):
 
 def conductor_cuts(grid):
     """
-    Primal edges and faces cut by a PEC/SIBC wall: the edges and faces with
+    Primal edges and faces cut by a PEC wall: the edges and faces with
     parts both in a normal material and in a conductor.
 
     Returns
@@ -88,7 +88,7 @@ def conductor_cuts(grid):
 
 def thin_conductor_fill(grid):
     """
-    Cells filled with conductor at PEC/SIBC features thinner than a cell.
+    Cells filled with conductor at PEC features thinner than a cell.
 
     A primal edge whose end nodes both lie outside the conductors but which
     has a conductor part pierces a sheet thinner than the cell. One E DOF
@@ -149,7 +149,7 @@ def thin_conductor_fill(grid):
 
 def cut_metrics(grid, L, iA, edge, edge_fraction, face, face_fraction):
     """
-    Cut the primal metrics L and iA at PEC/SIBC walls.
+    Cut the primal metrics L and iA at PEC walls.
 
     Edges and faces cut by a wall keep only their fraction in the normal
     material (``conductor_cuts``; the face fractions possibly raised by

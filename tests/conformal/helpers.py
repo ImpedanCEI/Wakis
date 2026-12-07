@@ -258,10 +258,7 @@ def pillbox_grid(stls, geometry_mode, rod=False, n_cells=20, **kwargs):
     h = 1.1 * R
     conformal = {}
     if geometry_mode == "conformal":
-        conformal = dict(
-            stl_material_types={key: "normal" for key in solids},
-            conformal_stabilization="area_floor",
-        )
+        conformal = dict(conformal_stabilization="area_floor")
     return GridFIT3D(
         -h,
         h,
@@ -299,7 +296,6 @@ def slanted_box_grid(stl_file, **kwargs):
         13,
         stl_solids={"cav": str(stl_file)},
         stl_materials={"cav": "vacuum"},
-        stl_material_types={"cav": "normal"},
         bg_material="pec",
         geometry_mode="conformal",
         stl_method="legacy",

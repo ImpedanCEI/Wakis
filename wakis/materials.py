@@ -20,10 +20,6 @@ to vacuum: eps = eps_r * eps_0 and mu = mu_r * mu_0. Conductivity is in S/m.
 
 import numpy as np
 
-# Material treatments of the STL solids and the background. Surface
-# impedance walls ("sibc") are not supported yet.
-VALID_MATERIAL_TYPES = ("normal", "pec")
-
 # fmt: off
 material_lib = {
     'pec' : [np.inf, 1.],

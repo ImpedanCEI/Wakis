@@ -16,8 +16,6 @@ from .conformal.stabilization import stabilization_settings
 from .field import Field
 from .logger import Logger
 from .materials import (
-    VALID_MATERIAL_TYPES,
-    inferred_material_type,
     material_colors,
     material_lib,
     material_values,
@@ -73,14 +71,12 @@ class GridFIT3D(PlotMixin):
         stl_method="auto",
         geometry_mode="staircase",
         bg_material=None,
-        bg_material_type=None,
         conformal_stabilization=None,
         conformal_stabilization_fraction=None,
         conformal_min_edge_fraction=None,
         conformal_method="raytracing",
         load_from_h5=None,
         verbose=2,
-        stl_material_types=None,
     ):
         """
         Class holding the grid information and STL importing/handling using PyVista.
@@ -121,13 +117,9 @@ class GridFIT3D(PlotMixin):
             STL files to import in the domain. {'Solid 1': stl_1, ...}
         stl_materials : dict, optional
             Material properties associated with STL solids.
-            {'Solid 1': [eps1, mu1], ...}
-        stl_material_types : dict, str, or None, optional
-            Material treatment associated with each STL solid. Valid values are
-            "normal" and "pec" (surface impedance walls are not supported yet).
-            If None, materials default to "normal".
-            Existing PEC material definitions are detected automatically for
-            backward compatibility.
+            {'Solid 1': [eps1, mu1], ...}. In conformal mode, solids with
+            eps_r = inf (e.g. 'pec') are PEC walls, all others normal
+            materials.
         stl_rotate : list or dict, optional
             Angle of rotation to apply to the STL models: [rot_x, rot_y, rot_z].
             If dict, must contain the same keys as stl_solids.
@@ -164,15 +156,10 @@ class GridFIT3D(PlotMixin):
             Background material around the STL solids: a key of the material
             library or [eps_r, mu_r, sigma]. ``SolverFIT3D`` takes it from the
             grid. Default None (vacuum in the solver, unless its ``bg`` is
-            given).
-        bg_material_type : {"normal", "pec"}, optional
-            Material treatment of the background, used by the conformal
-            geometry to classify interfaces. Inferred from ``bg_material``
-            if not given ("pec" for eps_r = inf, else "normal"); "pec"
-            without ``bg_material`` implies a PEC background. Default None
-            (a normal background).
+            given). As for the solids, eps_r = inf makes the background a
+            PEC wall in conformal mode.
         conformal_stabilization : {None, "area_floor"}, optional
-            Treatment of small cut cells at PEC/SIBC walls in conformal mode,
+            Treatment of small cut cells at PEC walls in conformal mode,
             which otherwise limit the stable time step. Default is None.
 
             ``"area_floor"``: the geometry is kept. In the time-stepping
@@ -247,30 +234,6 @@ class GridFIT3D(PlotMixin):
             raise ValueError("[!] geometry_mode must be 'staircase' or 'conformal'.")
 
         self.bg_material = None if bg_material is None else material_values(bg_material)
-        if bg_material_type is not None:
-            if not isinstance(bg_material_type, str):
-                raise TypeError("bg_material_type must be None or a string.")
-            bg_material_type = bg_material_type.lower()
-            if bg_material_type not in VALID_MATERIAL_TYPES:
-                raise ValueError(
-                    f"Unknown background material type {bg_material_type!r}. "
-                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
-                    "impedance walls are not supported yet)."
-                )
-            if self.bg_material is None and bg_material_type == "pec":
-                self.bg_material = material_values("pec")
-        elif self.bg_material is not None:
-            bg_material_type = inferred_material_type(self.bg_material)
-        # The conformal cuts are traced with this type: a PEC type needs a
-        # PEC material (eps_r = inf) and vice versa.
-        if self.bg_material is not None and (bg_material_type == "pec") != bool(
-            np.isinf(self.bg_material[0])
-        ):
-            raise ValueError(
-                f"bg_material_type={bg_material_type!r} does not match "
-                f"bg_material={bg_material!r}: a PEC background needs both."
-            )
-        self.bg_material_type = bg_material_type
 
         (
             self.conformal_stabilization,
@@ -303,9 +266,11 @@ class GridFIT3D(PlotMixin):
             "dual": None,
         }
 
-        self.region_id_to_key = {0: None}
-        self.region_key_to_id = {}
-        self.region_material_types = {}
+        (
+            self.region_id_to_key,
+            self.region_key_to_id,
+            self.region_material_types,
+        ) = solid_ids({}, {}, self.bg_material)
 
         # Grid data
         # generate from file
@@ -374,7 +339,6 @@ class GridFIT3D(PlotMixin):
         # stl info
         self.stl_solids = stl_solids
         self.stl_materials = stl_materials
-        self.stl_material_types = stl_material_types
         self.stl_rotate = stl_rotate
         self.stl_translate = stl_translate
         self.stl_scale = stl_scale
@@ -386,8 +350,6 @@ class GridFIT3D(PlotMixin):
             self.update_logger(
                 [
                     "geometry_mode",
-                    "stl_material_types",
-                    "bg_material_type",
                     "conformal_method",
                     "conformal_stabilization",
                     "conformal_area_floor",
@@ -611,7 +573,6 @@ class GridFIT3D(PlotMixin):
                 use_mpi=False,
                 stl_solids=self.stl_solids,
                 stl_materials=self.stl_materials,
-                stl_material_types=self.stl_material_types,
                 stl_scale=self.stl_scale,
                 stl_rotate=self.stl_rotate,
                 stl_translate=self.stl_translate,
@@ -621,72 +582,12 @@ class GridFIT3D(PlotMixin):
                 geometry_mode=self.geometry_mode,
                 stl_method=self.stl_method,
                 bg_material=self.bg_material,
-                bg_material_type=self.bg_material_type,
                 conformal_stabilization=self.conformal_stabilization,
                 conformal_stabilization_fraction=self.conformal_area_floor,
                 conformal_min_edge_fraction=self.conformal_min_edge_fraction,
                 conformal_method=self.conformal_method,
             )
         return _grid
-
-    def _prepare_stl_material_types(self):
-        """
-        Prepare and validate material treatment types for all STL solids.
-
-        Materials default to "normal". Existing PEC definitions are detected
-        automatically for backward compatibility.
-        """
-        if self.stl_material_types is None:
-            material_types = {}
-
-        elif isinstance(self.stl_material_types, str):
-            material_types = {
-                key: self.stl_material_types.lower() for key in self.stl_solids
-            }
-
-        elif isinstance(self.stl_material_types, dict):
-            unknown_keys = set(self.stl_material_types) - set(self.stl_solids)
-
-            if unknown_keys:
-                raise ValueError(
-                    "stl_material_types contains unknown STL solids: "
-                    f"{sorted(unknown_keys)}"
-                )
-
-            material_types = {}
-
-            for key, material_type in self.stl_material_types.items():
-                if not isinstance(material_type, str):
-                    raise TypeError(
-                        "Each value in stl_material_types must be a string."
-                    )
-
-                material_types[key] = material_type.lower()
-
-        else:
-            raise TypeError(
-                "stl_material_types must be None, a string, or a dictionary."
-            )
-
-        # Fill missing entries.
-        for key in self.stl_solids:
-            if key in material_types:
-                continue
-
-            # Preserve existing PEC definitions.
-            material_types[key] = inferred_material_type(self.stl_materials[key])
-
-        # Validate final material types.
-        for key, material_type in material_types.items():
-            if material_type not in VALID_MATERIAL_TYPES:
-                raise ValueError(
-                    f"Unknown material type '{material_type}' "
-                    f"for STL solid '{key}'. "
-                    f"Expected one of {VALID_MATERIAL_TYPES} (surface "
-                    "impedance walls are not supported yet)."
-                )
-
-        self.stl_material_types = material_types
 
     def _prepare_stl_dicts(self):
         """
@@ -753,12 +654,11 @@ class GridFIT3D(PlotMixin):
                     "Attribute `stl_materials` must contain a string or a dictionary"
                 )
 
-        self._prepare_stl_material_types()
         (
             self.region_id_to_key,
             self.region_key_to_id,
             self.region_material_types,
-        ) = solid_ids(self.stl_solids, self.stl_material_types, self.bg_material_type)
+        ) = solid_ids(self.stl_solids, self.stl_materials, self.bg_material)
 
         # Material library lookup and conversion to [eps, mu, sigma] format
         for key in self.stl_solids.keys():
@@ -1320,8 +1220,6 @@ class GridFIT3D(PlotMixin):
             hf.attrs["conformal_area_floor"] = self.conformal_area_floor
             hf.attrs["conformal_min_edge_fraction"] = self.conformal_min_edge_fraction
             hf.attrs["conformal_method"] = self.conformal_method
-            if self.bg_material_type is not None:
-                hf.attrs["bg_material_type"] = self.bg_material_type
             if self.bg_material is not None:
                 hf.attrs["bg_material"] = self.bg_material
 
@@ -1339,7 +1237,6 @@ class GridFIT3D(PlotMixin):
             for attr in [
                 "stl_solids",
                 "stl_materials",
-                "stl_material_types",
                 "stl_colors",
                 "stl_scale",
                 "stl_rotate",
@@ -1449,8 +1346,6 @@ class GridFIT3D(PlotMixin):
                     float(hf.attrs["conformal_min_edge_fraction"]),
                 )
 
-            if "bg_material_type" in hf.attrs:
-                self.bg_material_type = str(hf.attrs["bg_material_type"])
             if "bg_material" in hf.attrs:
                 self.bg_material = [float(v) for v in hf.attrs["bg_material"]]
 
@@ -1506,38 +1401,11 @@ class GridFIT3D(PlotMixin):
                     dct,
                 )
 
-            # ----------------------------------------------------------
-            # Material treatment types
-            # ----------------------------------------------------------
-            if "stl_material_types" in hf:
-                self.stl_material_types = {}
-
-                grp = hf["stl_material_types"]
-
-                for key in stl_key_order:
-                    if key not in grp:
-                        continue
-
-                    value = grp[key][()]
-
-                    if isinstance(value, bytes):
-                        value = value.decode()
-
-                    self.stl_material_types[key] = str(value)
-
-            else:
-                # Old files did not contain explicit treatment types.
-                self.stl_material_types = None
-
-            # Fill missing types and validate the resulting dictionary.
-            self._prepare_stl_material_types()
             (
                 self.region_id_to_key,
                 self.region_key_to_id,
                 self.region_material_types,
-            ) = solid_ids(
-                self.stl_solids, self.stl_material_types, self.bg_material_type
-            )
+            ) = solid_ids(self.stl_solids, self.stl_materials, self.bg_material)
 
         # recompute dx, dy, dz
         self.dx = np.diff(self.x)
