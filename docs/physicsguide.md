@@ -1,12 +1,10 @@
 # 📚 Physics guide
 
-This section provides the theoretical foundations behind Wakis, offering a clear and concise explanation of the physics principles and numerical methods that power the simulation engine.
+This guide describes the physics and numerical methods behind Wakis.
 
-We begin by revisiting Maxwell’s equations in their integral form and explaining how they are discretized using the Finite Integration Technique (FIT) on a structured Cartesian grid. The formulation naturally leads to Maxwell Grid Equations (MGEs), which are solved in time using a leapfrog scheme. The fields and material properties are represented on a Yee-type staggered lattice, and anisotropic or spatially varying materials are handled via sparse metric tensors.
-
-Boundary conditions (PEC, PMC, periodic, Mur ABC, PML, and CPML) are discussed along with the treatment of sources and initial conditions. We also describe geometry import and staggered material sampling for embedded CAD models.
-
-Finally, we cover the implementation aspects, including GPU acceleration with CuPy and parallelization with mpi4py, enabling high-resolution 3D simulations across multiple devices.
+- **Introduction.** Why wakefields and beam-coupling impedance matter in accelerators, and when to use analytical models or 3D simulations.
+- **Electromagnetic formulation.** How the Finite Integration Technique (FIT) discretizes Maxwell’s equations on a staggered Cartesian grid, and how Wakis advances the fields with an explicit leapfrog scheme. This section covers sources, boundary conditions, STL material sampling, GPU acceleration with CuPy, and MPI domain decomposition with `mpi4py`.
+- **Wake potential, impedance, and wake factors.** How `WakeSolver` integrates the longitudinal electric field along a test particle’s trajectory, derives the transverse wake potentials, computes the beam-coupling impedance, and evaluates loss and kick factors.
 
 ```{contents}
 :depth: 3
@@ -84,7 +82,7 @@ For a broader overview of impedance modeling, see [Metral et al., 2020](https://
 ```
 
 
-## 3. Electromagnetic Formulation
+## 2. Electromagnetic Formulation
 
 ### ⚡🧲 Maxwell's Equations (Integral Form)
 
@@ -122,19 +120,16 @@ N_\text{comp} = N_xN_yN_z, \qquad
 N_\text{phys} = (N_x-1)(N_y-1)(N_z-1)
 $$
 
-Here $N_x$, $N_y$, and $N_z$ count stored primal nodes and computational
-cells; the final computational cell on each axis has zero primal extent. Mesh
-refinement and HDF5 loading preserve this convention: an axis array of length
-$N_x$ defines $N_x$ computational cells and $N_x-1$ physical intervals.
-MPI partitions the global primal nodes along $z$ and adds neighboring nodes
-for ghost exchange at internal interfaces. The beam origin remains the global
-low boundary, as in a serial simulation.
+Each axis stores one computational cell per primal node. For example, $N_x$ nodes define $N_x-1$ physical cells and one zero-extent ghost primal cell at the high boundary.
+
+![Staggered primal and dual grids. The black outline marks the physical domain, and hatching highlights the exterior regions in the schematic.](img/FIT_grid.png)
+
+*Two-dimensional view of the staggered FIT grid. Red and blue lines show the primal and dual grids, and the black outline marks the physical domain. The ghost primal cells are drawn with visible width along the top and right edges. In Wakis, the high-side primal coordinate is repeated, so these cells have zero extent normal to the boundary. The outer dual cells are truncated at the physical boundary, which gives them half the interior width along the boundary normal.*
 
 This approach maps:
 - Line integrals → to grid **edges**
 - Surface integrals → to grid **faces**
 - Volume integrals → to grid **cells**
-
 
 The resulting discretization yields the **Maxwell Grid Equations (MGE)**, which evolve the fields on a **staggered Yee-like lattice**. Specifically:
 - $\vec{E}$ and $\vec{H}$ components are stored on **edges**
@@ -254,7 +249,7 @@ $$
 
 Wakis evaluates $\tau$ at the conductive electric-field samples, excluding PEC samples where $\varepsilon^{-1}=0$. When conductivity is enabled, it caps the starting timestep at the smallest of those relaxation times, $\Delta t = \min(\Delta t_{\mathrm{start}}, \tau_{\min})$. The starting timestep is $\Delta t_{\mathrm{CFL}}$ by default or the supplied `dt`.
 
-Most matrix operations are precomputed and cached, enabling large-scale simulations with modest memory usage (~20M cells in <8 GB RAM/GPU).
+Wakis precomputes the sparse operators used in the field updates.
 
 ### 🔌 Sources and Initial Conditions
 
@@ -383,51 +378,36 @@ Wakis supports several boundary condition (BC) types:
 
 #### Periodic stencil
 
-For an axis with $N_x$ stored primal nodes, the $N_x-1$ physical cells span
-$x_0$ to $x_{N_x-1}$. On a periodic axis, the two endpoint nodes represent
-the same location. The final physical forward difference and the terminal
-computational row are therefore
+For an axis with $N_x$ stored primal nodes, the $N_x-1$ physical cells span $x_0$ to $x_{N_x-1}$. On a periodic axis, the two endpoint nodes represent the same location. The final physical forward difference and the terminal computational row are therefore
 
 $$
 (P_x u)_{N_x-2} = u_0-u_{N_x-2}, \qquad
 (P_x u)_{N_x-1} = 0.
 $$
 
-The dual width of the identified seam node combines the half-cells on either
-side:
+The dual width of the identified seam node combines the half-cells on either side:
 
 $$
 \widetilde L_{x,0} = \frac{\Delta x_0+\Delta x_{N_x-2}}{2}.
 $$
 
-The high stored plane is a copy for node-centred field components and an
-inactive ghost plane for components centred in primal cells. Wakis assembles
-the periodic metric corrections in solver-owned copies of the dual metrics
-when the solver is initialized, so the input grid can be reused with different
-boundary conditions. The solver aliases the primal metrics as `solver.L` and
-`solver.iA`, and owns the corrected dual metrics as `solver.tL` and `solver.itA`.
-This endpoint representation is a Wakis adaptation
-of the staggered-grid placement introduced by [Yee (1966)](https://doi.org/10.1109/TAP.1966.1138693).
+The high stored plane is a copy for node-centred field components and an inactive ghost plane for components centred in primal cells. Wakis assembles the periodic metric corrections in solver-owned copies of the dual metrics when the solver is initialized, so the input grid can be reused with different boundary conditions. The solver aliases the primal metrics as `solver.L` and `solver.iA`, and owns the corrected dual metrics as `solver.tL` and `solver.itA`. This endpoint representation is a Wakis adaptation of the staggered-grid placement introduced by [Yee (1966)](https://doi.org/10.1109/TAP.1966.1138693).
 
 #### Mur ABC implementation
 
-The `abc` boundary applies the first-order Mur radiation condition to the
-tangential electric field on any selected low or high face. It approximates the
-one-way wave equation normal to that face,
+The `abc` boundary applies the first-order Mur radiation condition to the tangential electric field on any selected low or high face. It approximates the one-way wave equation normal to that face,
 
 $$
 \frac{\partial E_t}{\partial t} + v\frac{\partial E_t}{\partial n} = 0,
 $$
 
-where $E_t$ is a tangential electric-field component, $n$ is the outward face
-normal, and the wave speed is taken from the homogeneous background material,
+where $E_t$ is a tangential electric-field component, $n$ is the outward face normal, and the wave speed is taken from the homogeneous background material,
 
 $$
 v = \frac{1}{\sqrt{\varepsilon_{\mathrm{bg}}\mu_{\mathrm{bg}}}}.
 $$
 
-For a low face, Wakis updates the boundary plane after the usual electric and
-magnetic field step as
+For a low face, Wakis updates the boundary plane after the usual electric and magnetic field step as
 
 $$
 E_t^{n+1}(0) = E_t^n(1) + r_{\mathrm{lo}}
@@ -441,23 +421,13 @@ E_t^{n+1}(N_z-1) = E_t^n(N_z-2) + r_{\mathrm{hi}}
 \left[E_t^{n+1}(N_z-2) - E_t^n(N_z-1)\right].
 $$
 
-The face-local coefficient uses the adjacent normal cell spacing, $\Delta x$,
-$\Delta y$, or $\Delta z$ as appropriate,
+The face-local coefficient uses the adjacent normal cell spacing, $\Delta x$, $\Delta y$, or $\Delta z$ as appropriate,
 
 $$
 r = \frac{v\Delta t - \Delta z}{v\Delta t + \Delta z}.
 $$
 
-Only the previous boundary and adjacent-interior tangential-electric-field
-planes are stored, so the additional memory scales with the active boundary
-area rather than the domain volume. This implementation leaves the FIT curl
-topology and metric operators unchanged. It assumes a homogeneous background
-material at the absorbing boundary and cannot be combined with PML or CPML
-faces. When ABC faces are selected on more than one axis, they share edges;
-Wakis emits a warning because those edge values currently follow the explicit
-`x`, `y`, then `z` face-update order. It is most appropriate for waves close to
-normal incidence. CPML remains the preferred absorber for oblique, broadband,
-low-frequency, or evanescent fields.
+Only the previous boundary and adjacent-interior tangential-electric-field planes are stored, so the additional memory scales with the active boundary area rather than the domain volume. This implementation leaves the FIT curl topology and metric operators unchanged. It assumes a homogeneous background material at the absorbing boundary and cannot be combined with PML or CPML faces. When ABC faces are selected on more than one axis, they share edges; Wakis emits a warning because those edge values currently follow the explicit `x`, `y`, then `z` face-update order. It is most appropriate for waves close to normal incidence. CPML remains the preferred absorber for oblique, broadband, low-frequency, or evanescent fields.
 
 #### PML implementation
 
@@ -480,7 +450,7 @@ $$
 S_{\mathrm{PML}} = 1 + \frac{\sigma}{j\omega\varepsilon_0}.
 $$
 
-The current Wakis `pml` boundary is a deliberately simple adiabatic absorber rather than a complete matched, stretched-coordinate PML. It adds a geometrically graded artificial electric conductivity to the PML cells and uses the regular electric-current update. The inverse permittivity in those cells is set to the vacuum value, and no corresponding artificial magnetic conductivity is applied. Consequently, its effectiveness depends on layer thickness and the low-conductivity ramp; it is not expected to be reflectionless, especially for oblique incidence, broadband pulses, or non-vacuum material at the interface.
+The Wakis `pml` boundary uses a geometrically graded electric conductivity, vacuum permittivity, and the regular current update. Its reflection depends on the layer thickness and conductivity ramp, especially for oblique waves, broadband pulses, and interfaces with non-vacuum materials.
 
 #### CPML implementation
 
@@ -492,16 +462,9 @@ $$
 
 Here $\kappa \geq 1$ scales the coordinate stretch, $\sigma$ is the graded conductivity, and $\alpha$ is a non-negative frequency-shift parameter. Wakis constructs $\sigma$, $\kappa$, and $\alpha$ on both primal and dual field locations with a polynomial distance profile. It converts them into recursion coefficients and stores only the CPML auxiliary fields needed to correct curl terms inside each boundary layer.
 
-The layer thickness `n_pml` counts physical cells. Along an axis with $N$
-stored nodes and $m$ high-side CPML cells, the interface is at $x_{N-m-1}$.
-Electric profiles use nodes $N-m,\ldots,N-1$, while magnetic profiles use
-physical edges $N-m-1,\ldots,N-2$, evaluated at
-$(x_i+x_{i+1})/2$. Their high-side auxiliary corrections therefore use separate
-node and edge index ranges. The terminal plane has no forward physical edge
-and receives no magnetic CPML correction. Using the actual endpoint midpoint
-also preserves this placement on nonuniform meshes.
+The layer thickness `n_pml` counts physical cells. Along an axis with $N$ stored nodes and $m$ high-side CPML cells, the interface is at $x_{N-m-1}$. Electric profiles use nodes $N-m,\ldots,N-1$, while magnetic profiles use physical edges $N-m-1,\ldots,N-2$, evaluated at $(x_i+x_{i+1})/2$. Their high-side auxiliary corrections therefore use separate node and edge index ranges. The terminal plane has no forward physical edge and receives no magnetic CPML correction. Using the actual endpoint midpoint also preserves this placement on nonuniform meshes.
 
-CPML is therefore distinct from the scalar `pml` path: it does not modify the bulk material conductivity tensor to absorb waves, and its auxiliary convolution fields make it the preferred absorbing boundary for the beam and TF/SF workflows. As with all finite layers, its practical reflection level still depends on the number of cells and the selected profile parameters.
+CPML applies its auxiliary corrections to the curl terms and leaves the bulk conductivity tensor unchanged. It is the preferred absorber for beam-driven TF/SF runs. Reflections depend on layer thickness and the profile parameters.
 
 
 ### 📥🗿 Geometry Importing & Embedded Boundaries
@@ -511,6 +474,9 @@ Wakis uses [PyVista](https://docs.pyvista.org/) to classify imported solids at t
 ```{note}
 **Added in v0.9.0:** primal and dual material masks, physical Field coordinates, and TF/SF PEC boundary completion.
 ```
+| STL geometry           | Imported material mask |
+| ---------------------- | ---------------------- |
+| ![](img/STL_solid.png) | ![](img/STL_mask.png)  |
 
 **Sampling methods:**
 
@@ -559,18 +525,11 @@ interface. Wakis uses the occupied fraction to assign a boolean mask value at ea
 
 Thresholding can expand or contract a wall and can close narrow gaps. Check such features and the resulting fields under mesh refinement. The fine reference lattice uses approximately $m^3 N_x N_y N_z$ samples per solid.
 
-**PEC consistency for TF/SF:**
+#### PEC consistency for TF/SF
 
-The scalar incident model sets $E_z=0$, but the sampled staircase wall can
-leave longitudinal vacuum edges at nodes where the potential has a conductor
-boundary reaction. The discrete magnetic curl then drives $E_z$ on those
-edges. Longitudinal completion aligns the time-domain wall with this model.
+The TF/SF incident field assumes $E_z=0$. Gaps in the sampled PEC wall can leave longitudinal edges where the discrete magnetic curl drives a spurious $E_z$. Wakis completes these edges during TF/SF initialization, before assembling the material matrices.
 
-During TF/SF initialization, before material matrices and conductivity timestep
-limits are built, Wakis completes **only z-directed edges throughout the domain**.
-A candidate edge needs a sampled three-edge PEC path around an adjacent $xz$
-or $yz$ face: the two transverse sides and the opposite longitudinal side.
-For example, the positive-$x$ detour requires
+Wakis sets a z-directed edge to PEC if the other three edges of an adjacent $xz$ or $yz$ face are already PEC. For example, the face on the positive-$x$ side qualifies when
 
 $$
 \varepsilon^{-1}_{x,i,j,k}=0,\qquad
@@ -578,34 +537,9 @@ $$
 \varepsilon^{-1}_{x,i,j,k+1}=0.
 $$
 
-The three other transverse neighbours supply equivalent alternatives. All
-conditions use the original sampled edges; newly completed edges do not
-propagate completion to further neighbours.
+The rule uses the original sampled edges, so a newly completed edge cannot trigger further changes. An existing PEC path must already connect the edge's endpoints. This can still close a narrow slot in a connected conductor, so check narrow features under mesh refinement.
 
-This rule never joins separate sampled conductors because an existing PEC path
-already connects the candidate's endpoints. It is more conservative than global
-connectivity: longer or remote paths do not authorize completion.
-Only Boolean masks for one adjacent pair of transverse planes are needed,
-using auxiliary storage proportional to $N_xN_y$. No connectivity graph or
-component labels are constructed for completion. Transverse inverse-permittivity
-coefficients, material masks, permeability, conductivity, and inactive terminal
-storage remain unchanged. **Direct-source simulations do not apply completion.**
-
-Completion still changes the effective longitudinal PEC wall. It can close a
-sampled vacuum or dielectric edge with an existing three-edge PEC detour,
-including a slot in a connected conductor. It cannot reconstruct
-unresolved geometry or guarantee preservation of every physical gap. Refine
-narrow features and do not assume identical TF/SF and direct-source materials.
-
-This completion rule is a **Wakis adaptation**. The underlying edge/node
-representation and discrete gradient/curl identities follow
-[Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
-
-| STL geometry           | Imported material mask |
-| ---------------------- | ---------------------- |
-| ![](img/STL_solid.png) | ![](img/STL_mask.png)  |
-
-Future versions aim to include a more advanced meshing algorithm for improved fidelity near corners and edges.
+This completion rule is a Wakis adaptation of the FIT edge and node representation. See [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
 
 ### Surface impedance boundary condition (SIBC)
 
@@ -622,7 +556,7 @@ Wakis supports heterogeneous architecture computing thanks to open-source packag
 - **GPU acceleration** using [**CuPy**](https://cupy.dev/) and `cupyx.scipy.sparse`
 - Drop-in replacement of NumPy/SciPy operations when `use_gpu=True`
 - **MPI parallelization** using [**mpi4py**](https://mpi4py.readthedocs.io/)
-- Efficient longitudinal domain decomposition with ghost-cell synchronization
+- MPI partitions the primal nodes along $z$ and adds ghost nodes at rank interfaces to exchange fields. The beam origin remains at the global low boundary.
 - Seamless integration with **multi-GPU** setups using both `cupy` and `mpi4py` memory passing protocols
 
 ```{note}
@@ -633,19 +567,15 @@ Wakis supports heterogeneous architecture computing thanks to open-source packag
 - Includes **CI/CD**, with end-to-end tests running nightly on GitHub actions, tagged **versioned releases**, and numerous **ready-to-run examples** in both Python scripts and notebooks, inluding a dedicated [playground](https://github.com/ImpedanCEI/CEI-logo) repository.
 ```
 
-## 4. Wake potential, impedance, and wake factors
+## 3. Wake potential, impedance, and wake factors
 
 Wakis computes beam coupling impedance from time-domain electromagnetic field simulations by evaluating the wakefields generated by a moving charged particle (or bunch) as it traverses an accelerator structure.
 
 ### 📚 Wake function and wake potential
 
-Wakis uses $s>0$ for a test particle behind the source and $v=\beta c$ for
-the beam velocity. The transverse source and test positions are
-$\mathbf r_s=(x_s,y_s)$ and $\mathbf r_t=(x_t,y_t)$.
+Wakis uses $s>0$ for a test particle behind the source and $v=\beta c$ for the beam velocity. The transverse source and test positions are $\mathbf r_s=(x_s,y_s)$ and $\mathbf r_t=(x_t,y_t)$.
 
-The **wake function** $\mathbf w(\mathbf r_s,\mathbf r_t,s)$ is the response
-of the structure to a point source. It is a Green function normalized by the
-source charge $q_s$:
+The **wake function** $\mathbf w(\mathbf r_s,\mathbf r_t,s)$ is the response of the structure to a point source. It is a Green function normalized by the source charge $q_s$:
 
 $$
 \mathbf w(\mathbf r_s,\mathbf r_t,s)
@@ -673,27 +603,16 @@ $$
 _{t=(z+s)/v}\,dz .
 $$
 
-Wakis does not integrate the transverse Lorentz force directly; it obtains
-$\mathbf W_\perp$ from $W_\parallel$ with the Panofsky–Wenzel theorem,
-$\mathbf W_\perp(s)=-\nabla_\perp\int_{-\infty}^{s}W_\parallel(s')\,ds'$
-($\partial_s\mathbf W_\perp=-\nabla_\perp W_\parallel$), in
-`WakeSolver.calc_trans_WP`.
-Both are quoted in $\mathrm{V/C}$, or more commonly $\mathrm{V/pC}$. A test charge
-$q_t$ receives an integrated voltage $q_s w$ and an energy change proportional
-to $q_tq_s w$; the sign depends on the charge and wake conventions.
+Wakis does not integrate the transverse Lorentz force directly; it obtains $\mathbf W_\perp$ from $W_\parallel$ with the Panofsky–Wenzel theorem, $\mathbf W_\perp(s)=-\nabla_\perp\int_{-\infty}^{s}W_\parallel(s')\,ds'$ ($\partial_s\mathbf W_\perp=-\nabla_\perp W_\parallel$), in `WakeSolver.calc_trans_WP`. Both are quoted in $\mathrm{V/C}$, or more commonly $\mathrm{V/pC}$. A test charge $q_t$ receives an integrated voltage $q_s w$ and an energy change proportional to $q_tq_s w$; the sign depends on the charge and wake conventions.
 
-A simulation uses a finite bunch rather than a point source. Let
-$\lambda(s)$ be its **charge-normalized longitudinal profile** (by default a
-Gaussian $\lambda(s)=\frac{1}{\sqrt{2\pi}\sigma_z}\exp[-s^2/(2\sigma_z^2)]$ in
-`WakeSolver`),
+A simulation uses a finite bunch rather than a point source. Let $\lambda(s)$ be its **charge-normalized longitudinal profile** (by default a Gaussian $\lambda(s)=\frac{1}{\sqrt{2\pi}\sigma_z}\exp[-s^2/(2\sigma_z^2)]$ in `WakeSolver`),
 
 $$
 \int_{-\infty}^{\infty}\lambda(s)\,ds=1,
 \qquad [\lambda]=\mathrm{m}^{-1}.
 $$
 
-The resulting **wake potential** is the convolution of the wake function with
-the normalized bunch distribution,
+The resulting **wake potential** is the convolution of the wake function with the normalized bunch distribution,
 
 $$
 W_{\parallel,\perp}(\mathbf r_s,\mathbf r_t,s)
@@ -703,9 +622,7 @@ w_{\parallel,\perp}(\mathbf r_s,\mathbf r_t,s')\,\lambda(s-s')\,ds'
 w_{\parallel,\perp}(\mathbf r_s,\mathbf r_t,s-s')\,\lambda(s')\,ds'.
 $$
 
-By linearity of Maxwell's equations, integrating the longitudinal electric
-field $E_z$ generated by the distributed bunch of total charge $q$ along the
-test trajectory directly yields the longitudinal wake potential:
+By linearity of Maxwell's equations, integrating the longitudinal electric field $E_z$ generated by the distributed bunch of total charge $q$ along the test trajectory directly yields the longitudinal wake potential:
 
 $$
 W_\parallel(\mathbf r_s,\mathbf r_t,s)
@@ -713,47 +630,22 @@ W_\parallel(\mathbf r_s,\mathbf r_t,s)
 E_z(\mathbf r_t,z,t=(z+s)/v)\,dz .
 $$
 
-Thus $w$ denotes the point-charge Green's function and $W$ the response to the
-bunch profile. `WakeSolver.WP`, `WPx`, and `WPy` store the latter in
-$\mathrm{V/pC}$. This distinction follows the definitions in
-M. Dohlus and R. Wanzenberg, "An Introduction to Wake Fields and Impedances", in *Proceedings of the CAS-CERN Accelerator School: Intensity Limitations in Particle Beams*, Geneva, 2–11 November 2015, ed. W. Herr, CERN Yellow Reports: School Proceedings, Vol. 3/2017, CERN-2017-006-SP, pp. 15–41, https://doi.org/10.23730/CYRSP-2017-003.15 and
-L. Teofili, P. Arpaia, F. Giordano, I. Lamas, G. Rumolo, B. Salvant, C. Zannini, and M. Migliorati, "Wake-function, impedance, and energy loss determination for two countermoving particle beams," Phys. Rev. Accel. Beams 24, 041001 (2021), https://doi.org/10.1103/PhysRevAccelBeams.24.041001.
+Thus $w$ denotes the point-charge Green's function and $W$ the response to the bunch profile. `WakeSolver.WP`, `WPx`, and `WPy` store the latter in $\mathrm{V/pC}$. This distinction follows the definitions in M. Dohlus and R. Wanzenberg, "An Introduction to Wake Fields and Impedances", in *Proceedings of the CAS-CERN Accelerator School: Intensity Limitations in Particle Beams*, Geneva, 2–11 November 2015, ed. W. Herr, CERN Yellow Reports: School Proceedings, Vol. 3/2017, CERN-2017-006-SP, pp. 15–41, https://doi.org/10.23730/CYRSP-2017-003.15 and L. Teofili, P. Arpaia, F. Giordano, I. Lamas, G. Rumolo, B. Salvant, C. Zannini, and M. Migliorati, "Wake-function, impedance, and energy loss determination for two countermoving particle beams," Phys. Rev. Accel. Beams 24, 041001 (2021), https://doi.org/10.1103/PhysRevAccelBeams.24.041001.
 
-On the symmetric Wakis grid, the longitudinal electric field and beam current are
-located at $(x_i,y_j,z_{k+1/2})$, where
-$z_{k+1/2}=(z_k+z_{k+1})/2$. Electric fields are stored at $t_n=n\Delta t$,
-while the beam deposits $J_z$ at $t_n+\Delta t/2$. Its transverse location
-snaps to the nearest primal x/y nodes. The current density is normalized by
-the transverse dual-cell area at those nodes.
+On the symmetric Wakis grid, the longitudinal electric field and beam current are located at $(x_i,y_j,z_{k+1/2})$, where $z_{k+1/2}=(z_k+z_{k+1})/2$. Electric fields are stored at $t_n=n\Delta t$, while the beam deposits $J_z$ at $t_n+\Delta t/2$. Its transverse location snaps to the nearest primal x/y nodes. The current density is normalized by the transverse dual-cell area at those nodes.
 
-`wakesolve` saves physical $E_z$ edges only: HDF5 `z` contains their midpoints,
-and `dz` their lengths. Domain boundaries follow from the end midpoints:
-$z_\min=z_{1/2}-\Delta z_0/2$ and
-$z_\max=z_{N-3/2}+\Delta z_{N-2}/2$ for $N$ primal nodes.
-The zero-length high-side edge contributes no physical integral.
-For a bunch entering the low boundary $z_\min$ at time $t_i$, the discrete
-longitudinal integration samples the trajectory
+`wakesolve` saves physical $E_z$ edges only: HDF5 `z` contains their midpoints, and `dz` their lengths. Domain boundaries follow from the end midpoints: $z_\min=z_{1/2}-\Delta z_0/2$ and $z_\max=z_{N-3/2}+\Delta z_{N-2}/2$ for $N$ primal nodes. The zero-length high-side edge contributes no physical integral. For a bunch entering the low boundary $z_\min$ at time $t_i$, the discrete longitudinal integration samples the trajectory
 
 $$
 t_k(s)=t_i+\frac{z_{k+1/2}-z_\min+s}{v}, \qquad
 W_\parallel(s)=\frac{1}{q}\sum_k E_z(x_t,y_t,z_{k+1/2},t_k(s))\,\Delta z_k.
 $$
 
-Because $E_z$ is stored at discrete steps $t_n=n\Delta t$ while the test
-charge arrives at $z_{k+1/2}$ at $t_k(s)=t_0+(i_0+w)\Delta t$ with
-$i_0=\lfloor(t_k(s)-t_0)/\Delta t\rfloor$ and $w\in[0,1)$, `WakeSolver`
-interpolates $E_z$ linearly between the two bracketing stored steps
-$t_{i_0}$ and $t_{i_0+1}$ (and uses the last stored step when
-$i_0=N_t-1$). This makes the time sampling second order in $\Delta t$,
-matching the leapfrog scheme; taking the nearest earlier step
-$E_z(t_{i_0})$ alone would be first order in $\Delta t$. `skip_cells` removes
-the same physical edges and lengths at both ends; it does not move the
-bunch's reference origin. The 1D integration and the central point of the
-transverse stencil follow the same trajectory.
+`WakeSolver` linearly interpolates $E_z$ between the two stored steps that bracket $t_k(s)$. It uses the last stored value if $t_k(s)$ falls in the final time interval. Linear interpolation gives second-order time sampling where both bracketing samples exist.
 
-Wakis obtains the transverse wake potential from the 3D longitudinal wake
-potential using the Panofsky--Wenzel relation. With the $s$ and force signs
-used in Wakis,
+`skip_cells` trims the field samples and edge lengths together at both ends, while keeping the beam's time reference at $z_\min$. The 1D integral and the central point of the transverse stencil follow the same trajectory.
+
+Wakis obtains the transverse wake potential from the 3D longitudinal wake potential using the Panofsky--Wenzel relation. With the $s$ and force signs used in Wakis,
 
 $$
 \frac{\partial\mathbf W_\perp}{\partial s}
@@ -788,28 +680,19 @@ $$
 - $W_Q$: **quadrupolar wake**, linear in test offset
 - $W_C$: **coherent term**, for asymmetric geometries
 
-They can be separated by sampling field responses at multiple
-$(x_s,y_s,x_t,y_t)$ combinations, either by displacing the beam source or the
-integration path.
+They can be separated by sampling field responses at multiple $(x_s,y_s,x_t,y_t)$ combinations, either by displacing the beam source or the integration path.
 
 
 ### 🔁 From Wake to Impedance
 
-The beam-coupling impedance is the Fourier transform of the point-charge wake
-function. Because $W_{\parallel,\perp}=w_{\parallel,\perp}*\lambda$, the
-convolution theorem gives
-$\widetilde W_{\parallel,\perp}(f)=\widetilde w_{\parallel,\perp}(f)\,\widetilde\lambda(f)$,
-so Wakis recovers the point-charge impedance from the bunch wake potential
-$W(s)$ and normalized bunch profile $\lambda(s)$ by deconvolution. Define the
-spatial Fourier transform
+The beam-coupling impedance is the Fourier transform of the point-charge wake function. Because $W_{\parallel,\perp}=w_{\parallel,\perp}*\lambda$, the convolution theorem gives $\widetilde W_{\parallel,\perp}(f)=\widetilde w_{\parallel,\perp}(f)\,\widetilde\lambda(f)$, so Wakis recovers the point-charge impedance from the bunch wake potential $W(s)$ and normalized bunch profile $\lambda(s)$ by deconvolution. Define the spatial Fourier transform
 
 $$
 \widetilde g(f)=\int_{-\infty}^{\infty}
 g(s)e^{-i2\pi f s/v}\,ds .
 $$
 
-The charge-normalized bunch spectrum $\widetilde\lambda(f)$ is dimensionless.
-With the Wakis sign convention, the impedances are
+The charge-normalized bunch spectrum $\widetilde\lambda(f)$ is dimensionless. With the Wakis sign convention, the impedances are
 
 - **Longitudinal impedance** in $\Omega$:
 
@@ -832,9 +715,7 @@ Z_{\perp,\alpha}(f)
 \qquad \alpha=x,y.
 $$
 
-`WakeSolver.Zx` and `Zy` contain this offset-dependent transverse impedance.
-For a purely dipolar wake, division by the corresponding nonzero source
-offset gives the commonly quoted dipolar impedance,
+`WakeSolver.Zx` and `Zy` contain this offset-dependent transverse impedance. For a purely dipolar wake, division by the corresponding nonzero source offset gives the commonly quoted dipolar impedance,
 
 $$
 Z_{\perp,\alpha}^{\mathrm{dip}}(f)
@@ -846,8 +727,7 @@ Wakis uses `numpy.fft` and zero-padding. No window is applied automatically.
 
 ### ⚖️ Loss and kick factors
 
-The bunch **loss factor** is the bunch-profile-weighted longitudinal wake
-potential:
+The bunch **loss factor** is the bunch-profile-weighted longitudinal wake potential:
 
 $$
 k_\parallel
@@ -855,10 +735,7 @@ k_\parallel
 {\displaystyle\int\lambda(s)\,ds}.
 $$
 
-Because `WakeSolver.lambdas` is normalized, the denominator is ideally one;
-it is retained in the numerical implementation to account for sampling or a
-truncated profile. `calc_loss_factor()` returns the signed value in
-$\mathrm{V/pC}$.
+Because `WakeSolver.lambdas` is normalized, the denominator is ideally one; it is retained in the numerical implementation to account for sampling or a truncated profile. `calc_loss_factor()` returns the signed value in $\mathrm{V/pC}$.
 
 For a source offset $\Delta\alpha_s\ne0$, the dipolar **kick factor** is
 
@@ -870,11 +747,7 @@ k_{\perp,\alpha}
 \qquad \alpha=x,y.
 $$
 
-`calc_kick_factors()` returns signed $k_x$ and $k_y$ in
-$\mathrm{V/(pC\,m)}$. A kick factor is undefined for a zero source offset, so
-the corresponding result is `None`. In asymmetric structures, a coherent or
-quadrupolar contribution may also be present; a single-offset division should
-then not be interpreted as a pure dipolar coefficient.
+`calc_kick_factors()` returns signed $k_x$ and $k_y$ in $\mathrm{V/(pC\,m)}$. A kick factor is undefined for a zero source offset, so the corresponding result is `None`. In asymmetric structures, a coherent or quadrupolar contribution may also be present; a single-offset division should then not be interpreted as a pure dipolar coefficient.
 
 
 ```{admonition} Modularity
