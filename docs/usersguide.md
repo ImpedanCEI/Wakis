@@ -143,9 +143,12 @@ transparent to direct sources. Refine the mesh to resolve their thickness. The d
 it does not alter the masks and is printed when `verbose > 0`. Features
 missed by all samples cannot be detected by this check.
 
+With uniform axes and `stl_method="auto"` or `"voxelize_rectilinear"`, pass `subpixel_smoothing=True` to `GridFIT3D` to classify non-vacuum STL samples by sub-cell occupancy. Use a positive even `subpixel_smoothing_factor` (default `4`) and a `subpixel_smoothing_threshold` in $[0,1)$ (default `0.3`). Setting the threshold to `None` uses $1/\mathrm{factor}^3$. See the [Physics Guide](physicsguide.md#boolean-subpixel-smoothing) for how the staggered samples are classified.
+
+Smoothing produces a boolean mask that can **preserve continuity along thin features**, such as PEC bellows walls, by recovering edges that point sampling misses.
+
 ```{warning}
-**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
-STL material allocation uses binary staggered masks.
+**Under development in v0.9.0.** Fractional edge and face treatment is temporarily unavailable. With smoothing enabled, `subpixel_smoothing_bool=False` raises `NotImplementedError`.
 ```
 
 ```{warning}

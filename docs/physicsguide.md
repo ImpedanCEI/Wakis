@@ -216,7 +216,7 @@ To support **anisotropic materials** and **imported geometries**, Wakis stores t
 
 Before time-stepping, these directional fields are assembled into the corresponding **sparse diagonal matrices** using `scipy.sparse.diags`. This preserves the **locality of FIT updates** while enabling efficient CPU and GPU execution.
 
-Wakis also supports spatially varying media and embedded materials from CAD imports through binary sampling at staggered field locations. Subpixel interface averaging is not supported.
+Wakis also supports spatially varying media and embedded materials from CAD imports through binary sampling at staggered field locations. Optional boolean subpixel smoothing uses local occupancy to classify those locations.
 
 ### 🕒 Time-Stepping Routine
 
@@ -539,12 +539,25 @@ Primal and dual refer to the edges carrying E and H; their component coordinates
 - Inactive terminal planes are false; other boundary samples are classified directly.
 - The solver assigns inverse permittivity/conductivity from primal masks and inverse permeability from dual masks. Later solids overwrite earlier assignments; other samples retain background coefficients.
 
-This is a **staircase point classification**, without interface averaging or conformal boundaries. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+By default, Wakis uses **staircase point classification**, without interface averaging or conformal boundaries. Scalar cell labels are no longer generated. Mask plots use the selected primal/dual Field component: the 3D plot shows occupied display voxels, while the slice plot builds only the selected 2D plane. Display voxels span halfway between neighboring samples and are truncated at domain boundaries; they do not change the material sampling.
+
+(boolean-subpixel-smoothing)=
+#### Boolean subpixel smoothing
+
+On uniform grids, `subpixel_smoothing=True` retrieves subcell information by dividing each physical grid cell width into $m$ intervals along each axis, where $m$ is `subpixel_smoothing_factor`. For each staggered field location, Wakis counts how many of the $m^3$ surrounding subcell centres lie inside the STL solid. It marks the location inside when the occupied fraction exceeds `subpixel_smoothing_threshold`. Vacuum solids retain point sampling.
+
+The boolean mask assigns one material to each field sample. Occupancy-based classification can preserve continuity along thin PEC walls by recovering tangential electric edges that point sampling misses.
+
+![A material interface intersecting a computational cell divided into subcells.](img/bool_subcell_smoothing.png)
+
+*Subcell sampling with $m=4$. The translucent plane marks the material
+interface. Wakis uses the occupied fraction to assign a boolean mask value at each staggered field location.*
 
 ```{warning}
-**Temporarily unavailable in v0.9.0.** Sub-cell smoothing is in development.
-The current material model samples each staggered field location independently.
+**Under development in v0.9.0.** Fractional edge lengths and face areas for conformal material assignment are temporarily unavailable. Subpixel smoothing produces boolean masks.
 ```
+
+Thresholding can expand or contract a wall and can close narrow gaps. Check such features and the resulting fields under mesh refinement. The fine reference lattice uses approximately $m^3 N_x N_y N_z$ samples per solid.
 
 **PEC consistency for TF/SF:**
 
