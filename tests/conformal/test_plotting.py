@@ -131,7 +131,7 @@ def test_plot_mesh_materials_diagnostics(tmp_path):
     assert not any("thin feature" in t.get_text() for t in ax.get_legend().get_texts())
 
     # Without use_stl the solver has no cut-cell metrics: plain mesh, no markers.
-    plain = SolverFIT3D(grid, bg="pec", verbose=0)
+    plain = SolverFIT3D(grid, use_stl=False, bg="pec", verbose=0)
     data = _mesh_slice_data(plain, "dual", "z", 6, "eps", [])
     assert all(len(points) == 0 for points in data["diagnostics"].values())
     plain.plot_mesh_materials("primal", normal="z", ax=Figure().add_subplot())

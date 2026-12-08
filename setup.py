@@ -35,10 +35,10 @@ setup(
     },
     packages=find_packages(),
     include_package_data=True,
+    python_requires=">=3.10",
     classifiers=[
         "Development Status :: 4 - Beta",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
@@ -51,13 +51,20 @@ setup(
     install_requires=[
         "numpy",
         "scipy",
+        "matplotlib",
         "pyvista>=0.47.0",
         "h5py",
         "tqdm",
     ],
     extras_require={
         "gpu": ["cupy"],
-        "all": ["pyvista[jupyter]>=0.47.0", "jupyterlab", "ipympl", "bihc", "iddefix"],
+        "all": [
+            "pyvista[jupyter]>=0.47.0",
+            "jupyterlab",
+            "ipympl",
+            "bihc>=0.2.0",
+            "iddefix>=0.4.0",
+        ],
         "test": ["pytest", "pytest-cov"],
     },
 )

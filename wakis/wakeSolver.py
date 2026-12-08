@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 import time
+import warnings
 
 import h5py
 import numpy as np
@@ -445,8 +446,8 @@ class WakeSolver:
         # ts is measured from the first saved field time. Ez is stored at t[n]
         # while the test charge passes z[k] between two stored steps; linear
         # interpolation is second order in dt (nearest-earlier is O(dt)).
-        print("Calculating longitudinal wake potential WP(s)...")
-        with tqdm(total=len(s) * len(z)) as pbar:
+        self.log("Calculating longitudinal wake potential WP(s)...")
+        with tqdm(total=len(s) * len(z), desc="Wakefield post-processing") as pbar:
             for n in range(len(s)):
                 for k in range(nz):
                     ts = (z[k] + s[n]) / self.v - zmin / self.v - self.t[0] + ti
@@ -578,8 +579,10 @@ class WakeSolver:
         )
         nt = min(nt, len(keys))
 
-        print("Calculating longitudinal wake potential WP(s)")
-        with tqdm(total=len(s) * (i0 * 2 + 1) * (j0 * 2 + 1)) as pbar:
+        self.log("Calculating longitudinal wake potential WP(s)")
+        with tqdm(
+            total=len(s) * (i0 * 2 + 1) * (j0 * 2 + 1), desc="Wakefield post-processing"
+        ) as pbar:
             for i in range(-i0, i0 + 1, 1):
                 for j in range(-j0, j0 + 1, 1):
                     # Each transverse point needs its own accumulator; reusing
@@ -643,7 +646,7 @@ class WakeSolver:
         self.WP = WP_3d[i0, j0, :]
         self.WP_3d = WP_3d
 
-        self.log(f"Elapsed time {pbar.format_dict['elapsed']} s")
+        self.log(f"    * Elapsed time {pbar.format_dict['elapsed']} s", level=2)
 
         if self.save:
             np.savetxt(
@@ -687,7 +690,7 @@ class WakeSolver:
         ds = self.s[2] - self.s[1]
         i0, j0 = self.n_transverse_cells, self.n_transverse_cells
 
-        print("Calculating transverse wake potential WPx, WPy...")
+        self.log("Calculating transverse wake potential WPx, WPy...")
         # Integral of the wake potential over s, excluding the current sample
         int_WP = np.zeros_like(self.WP_3d)
         int_WP[:, :, 1:] = np.cumsum(self.WP_3d[:, :, :-1], axis=-1) * ds
@@ -701,7 +704,7 @@ class WakeSolver:
         self.WPx = WPx
         self.WPy = WPy
 
-        self.log(f"Elapsed time {time.time() - t0} s")
+        self.log(f"    * Elapsed time {time.time() - t0} s", level=2)
 
         if self.save:
             np.savetxt(
@@ -764,7 +767,7 @@ class WakeSolver:
         for key, val in kwargs.items():
             setattr(self, key, val)
 
-        print("Calculating longitudinal impedance Z...")
+        self.log("Calculating longitudinal impedance Z...")
 
         # setup charge distribution in s
         if self.lambdas is None and self.chargedist is not None:
@@ -841,7 +844,7 @@ class WakeSolver:
         fmax : float, optional
             Maximum frequency of interest.
         """
-        print("Calculating transverse impedance Zx, Zy...")
+        self.log("Calculating transverse impedance Zx, Zy...")
 
         # Set up the DFT computation
         ds = np.mean(self.s[1:] - self.s[:-1])
@@ -1125,32 +1128,52 @@ class WakeSolver:
         inspect_bounds=True,
         Rs_bounds=[0.8, 10],
         Q_bounds=[0.5, 5],
-        fres_bounds=[-0.01e9, +0.01e9],
+        fres_bounds=[-1.0, 1.0],
     ):
         """
         Use Smart Bound Determination to estimate bounds for resonator fitting.
 
+        .. deprecated:: 0.9.0
+           Use IDDEFIX's ``EvolutionaryAlgorithm.estimate_bounds()`` directly.
+
         Parameters
         ----------
-        freq_data : ndarray
-            Frequency data.
-        impedance_data : ndarray
-            Impedance data.
+        freq_data : ndarray, optional
+            Frequency data [Hz]. Defaults to ``self.f``.
+        impedance_data : ndarray, optional
+            Impedance data [Ohm]. Defaults to ``self.Z``.
         minimum_peak_height : float, optional
             Minimum peak height for peak finding.
         distance : int, optional
             Minimum distance between peaks.
         inspect_bounds : bool, optional
             If True, inspect and display bounds.
-        Rs_bounds, Q_bounds, fres_bounds : list, optional
-            Bounds for Rs, Q, and fres.
+        Rs_bounds, Q_bounds : list, optional
+            Lower and upper multipliers of the estimated shunt impedance and Q.
+        fres_bounds : list, optional
+            Offsets from the resonance in estimated half-widths, default [-1, 1].
 
         Returns
         -------
         bounds : object
             SmartBoundDetermination result.
         """
+        warnings.warn(
+            "WakeSolver.get_SmartBounds() is deprecated since Wakis 0.9.0. "
+            "Use IDDEFIX's EvolutionaryAlgorithm.estimate_bounds() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         import iddefix
+
+        if freq_data is None:
+            freq_data = self.f
+        if impedance_data is None:
+            impedance_data = self.Z
+        if freq_data is None or impedance_data is None:
+            raise ValueError(
+                "Supply frequency and impedance data or compute them first."
+            )
 
         self.log("\nCalculating bounds using the Smart Bound Determination...")
         # Smart bounds
@@ -1159,17 +1182,14 @@ class WakeSolver:
             freq_data,
             np.real(impedance_data),
             minimum_peak_height=minimum_peak_height,
+            distance=distance,
             Rs_bounds=Rs_bounds,
             Q_bounds=Q_bounds,
             fres_bounds=fres_bounds,
         )
 
-        bounds.find(minimum_peak_height=minimum_peak_height, distance=distance)
-
         if inspect_bounds:
             bounds.inspect()
-            bounds.to_table()
-            return bounds
 
         bounds.to_table()
         return bounds
@@ -1194,11 +1214,14 @@ class WakeSolver:
         inspect_bounds=False,
         Rs_bounds=[0.8, 10],
         Q_bounds=[0.5, 5],
-        fres_bounds=[-0.01e9, +0.01e9],
+        fres_bounds=[-1.0, 1.0],
         verbose=False,
     ):
         """
         Fit the impedance using Differential Evolution or CMA-ES.
+
+        .. deprecated:: 0.9.0
+           Fit Wakis impedance data with IDDEFIX's ``EvolutionaryAlgorithm`` directly.
 
         Parameters
         ----------
@@ -1211,9 +1234,11 @@ class WakeSolver:
         dim : str, optional
             'z', 'x', or 'y'.
         parameterBounds : object, optional
-            Parameter bounds for fitting.
+            Parameter bounds for fitting. If omitted, estimate bounds from the
+            selected impedance data.
         N_resonators : int, optional
-            Number of resonators.
+            Number of resonators for explicit bounds. If omitted, IDDEFIX
+            infers it from the bounds.
         DE_kernel : str, optional
             'DE' or 'CMAES'.
         maxiter : int, optional
@@ -1234,14 +1259,22 @@ class WakeSolver:
             Minimum distance between peaks for SmartBounds.
         inspect_bounds : bool, optional
             If True, inspect and display bounds.
-        Rs_bounds, Q_bounds, fres_bounds : list, optional
-            Bounds for Rs, Q, and fres.
+        Rs_bounds, Q_bounds : list, optional
+            Lower and upper multipliers of the estimated shunt impedance and Q.
+        fres_bounds : list, optional
+            Offsets from the resonance in estimated half-widths, default [-1, 1].
 
         Returns
         -------
         DE_model : object
             Fitted DE model.
         """
+        warnings.warn(
+            "WakeSolver.get_DEmodel_fitting() is deprecated since Wakis 0.9.0. "
+            "Fit impedance data with IDDEFIX's EvolutionaryAlgorithm instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         import iddefix
 
         if plane is None:
@@ -1249,15 +1282,12 @@ class WakeSolver:
 
         if freq_data is None or impedance_data is None:
             if plane == "longitudinal" and dim == "z":
-                freq_data = self.f
-                impedance_data = self.Z
+                stored_frequency, stored_impedance = self.f, self.Z
             elif plane == "transverse":
                 if dim == "x":
-                    freq_data = self.fx
-                    impedance_data = self.Zx
+                    stored_frequency, stored_impedance = self.fx, self.Zx
                 elif dim == "y":
-                    freq_data = self.fy
-                    impedance_data = self.Zy
+                    stored_frequency, stored_impedance = self.fy, self.Zy
                 else:
                     raise ValueError('Invalid dimension. Use dim = "x" or "y".')
             else:
@@ -1266,23 +1296,17 @@ class WakeSolver:
                     ' Use plane = "longitudinal" with dim="z" or '
                     '"transverse" and choose the dimension dim = "x" or "y".'
                 )
+            if freq_data is None:
+                freq_data = stored_frequency
+            if impedance_data is None:
+                impedance_data = stored_impedance
 
-        if parameterBounds is None or N_resonators is None:
-            bounds = self.get_SmartBounds(
-                freq_data=None,
-                impedance_data=None,
-                minimum_peak_height=minimum_peak_height,
-                distance=distance,
-                inspect_bounds=inspect_bounds,
-                Rs_bounds=Rs_bounds,
-                Q_bounds=Q_bounds,
-                fres_bounds=fres_bounds,
+        if freq_data is None or impedance_data is None:
+            raise ValueError(
+                "Supply frequency and impedance data or compute them first."
             )
-            N_resonators = bounds.N_resonators
-            parameterBounds = bounds.parameterBounds
-
-        # Build the differential evolution model
-        print("\nExtrapolating wake potential using Differential Evolution...")
+        if DE_kernel not in ("DE", "CMAES"):
+            raise ValueError('Use DE_kernel="DE" or "CMAES".')
 
         objectiveFunction = iddefix.ObjectiveFunctions.sumOfSquaredErrorReal
         DE_model = iddefix.EvolutionaryAlgorithm(
@@ -1295,6 +1319,18 @@ class WakeSolver:
             wake_length=self.wakelength,  # in [m]
             objectiveFunction=objectiveFunction,
         )
+        if parameterBounds is None:
+            DE_model.estimate_bounds(
+                prominence=None,
+                minimum_peak_height=minimum_peak_height,
+                distance=distance,
+                show_inspect=inspect_bounds,
+                show_table=inspect_bounds,
+                use_Hann=False,
+                Rs_bounds=Rs_bounds,
+                Q_bounds=Q_bounds,
+                fres_bounds=fres_bounds,
+            )
 
         if DE_kernel == "DE":
             DE_model.run_differential_evolution(
@@ -1310,6 +1346,7 @@ class WakeSolver:
                 maxiter=int(maxiter),
                 popsize=popsize,
                 sigma=cmaes_sigma,
+                tol=tol,
                 verbose=verbose,
             )
 
@@ -1324,6 +1361,9 @@ class WakeSolver:
     def get_extrapolated_wake(self, wakelength, sigma=None, use_minimization=True):
         """
         Get the extrapolated wake potential [V/pC] from the DE model.
+
+        .. deprecated:: 0.9.0
+           Use the fitted IDDEFIX model's ``get_wake_potential()`` method.
 
         Parameters
         ----------
@@ -1341,8 +1381,16 @@ class WakeSolver:
         wake_potential : ndarray
             Extrapolated wake potential [V/pC].
         """
+        warnings.warn(
+            "WakeSolver.get_extrapolated_wake() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_wake_potential() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if self.DE_model is None:
-            raise AttributeError("Run get_DEmodel() first to obtain the DE model")
+            raise AttributeError(
+                "Run get_DEmodel_fitting() first to fit an IDDEFIX model."
+            )
 
         if sigma is None:
             sigma = self.sigmaz / c_light
@@ -1365,6 +1413,9 @@ class WakeSolver:
         """
         Get the extrapolated wake function (Green function) from the DE model.
 
+        .. deprecated:: 0.9.0
+           Use the fitted IDDEFIX model's ``get_wake()`` method.
+
         Parameters
         ----------
         wakelength : float
@@ -1379,8 +1430,16 @@ class WakeSolver:
         wake_function : ndarray
             Extrapolated wake function.
         """
+        warnings.warn(
+            "WakeSolver.get_extrapolated_wake_function() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_wake() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if self.DE_model is None:
-            raise AttributeError("Run get_DEmodel() first to obtain the DE model")
+            raise AttributeError(
+                "Run get_DEmodel_fitting() first to fit an IDDEFIX model."
+            )
 
         t = np.arange(
             self.s[0] / c_light,
@@ -1395,6 +1454,9 @@ class WakeSolver:
     ):
         """
         Get the extrapolated impedance [Ohm] from the DE model.
+
+        .. deprecated:: 0.9.0
+           Use the fitted IDDEFIX model's ``get_impedance()`` method.
 
         Parameters
         ----------
@@ -1412,8 +1474,16 @@ class WakeSolver:
         impedance : ndarray
             Extrapolated impedance [Ohm].
         """
+        warnings.warn(
+            "WakeSolver.get_extrapolated_impedance() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_impedance() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if self.DE_model is None:
-            raise AttributeError("Run get_DEmodel() first to obtain the DE model")
+            raise AttributeError(
+                "Run get_DEmodel_fitting() first to fit an IDDEFIX model."
+            )
 
         if f is None:
             f = self.DE_model.frequency_data
@@ -1431,6 +1501,10 @@ class WakeSolver:
     ):
         """
         Calculate impedance from wake function using FFT.
+
+        .. deprecated:: 0.9.0
+           Use IDDEFIX's ``compute_fft()`` for a uniformly sampled wake function.
+           Use ``compute_deconvolution()`` for a Gaussian wake potential.
 
         Parameters
         ----------
@@ -1454,6 +1528,13 @@ class WakeSolver:
         Z : ndarray
             Impedance array.
         """
+        warnings.warn(
+            "WakeSolver.calc_impedance_from_wake() is deprecated since Wakis 0.9.0. "
+            "Use iddefix.compute_fft(), or iddefix.compute_deconvolution() "
+            "for a Gaussian wake potential.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if type(wake) is list:
             t = wake[0]
             wake = wake[1]
@@ -1502,6 +1583,9 @@ class WakeSolver:
         """
         Calculate wake function from impedance using inverse FFT.
 
+        .. deprecated:: 0.9.0
+           Use IDDEFIX's ``compute_ineffint()`` to evaluate the wake function.
+
         Parameters
         ----------
         impedance : array_like or list
@@ -1524,6 +1608,12 @@ class WakeSolver:
         wake : ndarray
             Wake function.
         """
+        warnings.warn(
+            "WakeSolver.calc_wake_from_impedance() is deprecated since Wakis 0.9.0. "
+            "Use iddefix.compute_ineffint() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if len(impedance) == 2:
             f = impedance[0]
             Z = impedance[1]

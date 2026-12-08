@@ -119,9 +119,22 @@ class Test3Dplotting:
             # pl.export_html(self.img_folder + "grid_inspect.html") # requires trame
 
     def test_grid_plot_solids(self, flag_offscreen):
-        # Plot only imported solids
-        global solver
-        solver.grid.plot_solids(
+        """Draw the domain bounds even when the STL occupies only part of it."""
+        grid = GridFIT3D(
+            -0.5,
+            0.5,
+            -0.5,
+            0.5,
+            -0.5,
+            0.75,
+            8,
+            8,
+            12,
+            stl_solids={"cavity": "tests/stl/007_vacuum_cavity.stl"},
+            stl_materials={"cavity": "vacuum"},
+            verbose=0,
+        )
+        plotter = grid.plot_solids(
             bounding_box=True,
             show_grid=False,
             opacity=1,
@@ -129,6 +142,10 @@ class Test3Dplotting:
             smooth_shading=False,
             off_screen=flag_offscreen,
         )
+        if flag_offscreen:
+            box = plotter.actors["domain_box"]
+            assert box.bounds == pytest.approx(grid.grid.bounds)
+            plotter.close()
 
     def test_grid_stl_mask(self, flag_offscreen):
         # Plot STL solid masks in the grid
@@ -189,7 +206,7 @@ class Test3Dplotting:
 
         if flag_offscreen:
             pl.screenshot(self.img_folder + "sigma_inspect3d_x.png")
-        pl.close()
+            pl.close()
 
     def test_field_inspect_pyvista(self, flag_offscreen):
         global solver
@@ -395,12 +412,14 @@ def test_field_inspect3d_coordinates(tmp_path, coordinates, component, backend):
             field.to_matrix(name)[physical] = xyz[0] + 2 * xyz[1] + 3 * xyz[2]
     # Cover both physical grid context and the coordinate-free index fallback.
     context = grid if coordinates is not None else None
+    clim = (-2.0, 3.0)
     result = field.inspect3D(
         field=component,
         backend=backend,
         grid=context,
         off_screen=True,
         stl_opacity=0.15,
+        clim=clim,
     )
     names = "xyz" if component == "all" else component
     if backend == "matplotlib":
@@ -410,13 +429,17 @@ def test_field_inspect3d_coordinates(tmp_path, coordinates, component, backend):
             for ax in axs:
                 assert ax.collections
                 assert ax.get_xlabel() == ("x [m]" if coords is not None else "x index")
+            for colorbar in (ax for ax in fig.axes if ax not in axs):
+                assert colorbar.get_ylim() == pytest.approx(clim)
         finally:
             plt.close(fig)
     else:
         try:
             for panel, name in enumerate(names):
                 result.subplot(0, panel)
-                mesh = result.actors["clip"].mapper.dataset
+                mapper = result.actors["clip"].mapper
+                assert mapper.scalar_range == pytest.approx(clim)
+                mesh = mapper.dataset
                 assert mesh.n_points > 0
                 if coords is not None:
                     assert "stl_solid" in result.actors
