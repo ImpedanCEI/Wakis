@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pyvista as pv
 
+from .conformal import plotting as mesh_plot
+
 
 class PlotMixinSolver:
     """Plotting mixin providing 1D/2D/3D visualization helpers for SolverFIT3D."""
@@ -1570,6 +1572,112 @@ class PlotMixinSolver:
             except Exception:
                 if self.verbose > 1:
                     print(f"[!] Could not add logo widget: {e}")
+
+    def plot_mesh_materials(
+        self,
+        grid_type="primal",
+        normal="z",
+        index=None,
+        quantity="eps",
+        interactive=False,
+        show_stl=True,
+        show_stabilization=True,
+        show_diagnostics=True,
+        cmap="viridis",
+        ax=None,
+    ):
+        """
+        2D view of the FIT mesh and its effective materials in one grid plane.
+
+        Shows how the STL geometry is represented on the mesh, for conformal
+        and staircase grids alike. The material of a FIT DOF belongs to the
+        face its edge pierces, so the view depends on the grid:
+
+        - ``"primal"``: primal faces in the plane, coloured by the
+          permeability ``mu_r`` of the magnetic DOF through the face. In
+          conformal mode, faces cut by a PEC wall are coloured only in
+          their part in the normal material (the conductor part is grey),
+          and the primal edges are drawn dark only up to the wall. Faces
+          without any active edge are grey (inside PEC); edges and edge parts
+          inside PEC are drawn in a lighter grey.
+        - ``"dual"``: dual faces in the plane, coloured by ``eps_r`` or
+          ``sigma`` of the electric DOF piercing the face. Dual metrics are
+          never cut, so all faces are drawn in full; faces whose electric
+          edge lies in PEC or was eliminated are grey.
+
+        The plane normal selects the material component: in an x-normal
+        plane the faces carry the x-components. Faces at dielectric or
+        magnetic interfaces show the effective (mixed) value used by the
+        solver.
+
+        Parameters
+        ----------
+        grid_type : {'primal', 'dual'}, optional
+            Grid whose faces and edges are shown. Default 'primal'.
+        normal : {'x', 'y', 'z'}, optional
+            Normal direction of the plane. Default 'z'.
+        index : int or None, optional
+            Plane index along ``normal``: primal nodes ``0 ... N-1`` or dual
+            nodes ``1 ... N-1`` (the dual planes through the primal edge
+            midpoints). None selects the middle plane.
+        quantity : {'eps', 'sigma'}, optional
+            Material shown on the dual grid. Ignored on the primal grid,
+            which only carries ``mu``. Default 'eps'.
+        interactive : bool, optional
+            Add matplotlib widgets: buttons to choose the material (mu on the
+            primal grid, eps or sigma on the dual grid, so the buttons also
+            switch the grid) and the plane normal, and a slider for the plane
+            index. ``grid_type``, ``normal``, ``index`` and ``quantity`` set
+            the starting view; the plot is redrawn when the slider is
+            released. Requires an interactive backend, e.g.
+            ``%matplotlib widget`` in Jupyter (``ipympl``). Default False.
+        show_stl : bool, optional
+            Draw the intersection of the STL surfaces with the plane as black
+            lines (the exact geometry). Default True.
+        show_stabilization : bool, optional
+            Mark the conformal stabilization in red: faces raised by the
+            area floor (outline) and edges eliminated as too short (dashed
+            edge on the primal grid, outlined grey face on the dual grid).
+            Default True.
+        show_diagnostics : bool, optional
+            Mark edges flagged by the conformal geometry diagnostics (the
+            ones counted in the grid warning): orange circles for material
+            structure thinner than the mesh (``thin feature``), magenta
+            crosses where STL crossings and point classification disagree
+            (``inconsistent``). Markers sit at the midpoints of the flagged
+            in-plane edges; on the dual grid also where a flagged primal
+            edge pierces a face. Legend entries give the counts in the
+            plane. Conformal grids only. Default True.
+        cmap : str, optional
+            Matplotlib colormap for the material values. Default 'viridis'.
+        ax : matplotlib.axes.Axes or None, optional
+            Axes to draw on. None creates a new figure.
+
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+        ax : matplotlib.axes.Axes
+
+        Notes
+        -----
+        Hatched faces are cut by a PEC wall but have no resolved cut
+        polygon (e.g. two cuts in one face); the solver keeps their full
+        area. Conductivity is shown on a logarithmic scale, with sigma = 0
+        in white.
+        """
+        return mesh_plot.plot_mesh_materials(
+            self,
+            grid_type=grid_type,
+            normal=normal,
+            index=index,
+            quantity=quantity,
+            interactive=interactive,
+            show_stl=show_stl,
+            show_stabilization=show_stabilization,
+            show_diagnostics=show_diagnostics,
+            cmap=cmap,
+            ax=ax,
+        )
 
 
 class PlotMixinGrid:
