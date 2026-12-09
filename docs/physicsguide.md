@@ -427,7 +427,7 @@ $$
 r = \frac{v\Delta t - \Delta z}{v\Delta t + \Delta z}.
 $$
 
-Only the previous boundary and adjacent-interior tangential-electric-field planes are stored, so the additional memory scales with the active boundary area rather than the domain volume. This implementation leaves the FIT curl topology and metric operators unchanged. It assumes a homogeneous background material at the absorbing boundary and cannot be combined with PML or CPML faces. When ABC faces are selected on more than one axis, they share edges; Wakis emits a warning because those edge values currently follow the explicit `x`, `y`, then `z` face-update order. It is most appropriate for waves close to normal incidence. CPML remains the preferred absorber for oblique, broadband, low-frequency, or evanescent fields.
+Only the previous boundary and adjacent-interior tangential-electric-field planes are stored, so the additional memory scales with the active boundary area rather than the domain volume. This implementation leaves the FIT curl topology and metric operators unchanged. It assumes a homogeneous background material at the absorbing boundary and cannot be combined with PML or CPML faces. When ABC faces on multiple axes share edges, Wakis prints a `[!]` notice about the explicit `x`, `y`, then `z` face-update order. It is most appropriate for waves close to normal incidence. CPML remains the preferred absorber for oblique, broadband, low-frequency, or evanescent fields.
 
 #### PML implementation
 

@@ -8,7 +8,6 @@ import math
 import os
 import shutil
 import time
-import warnings
 
 import h5py
 import numpy as np
@@ -1158,11 +1157,9 @@ class WakeSolver:
         bounds : object
             SmartBoundDetermination result.
         """
-        warnings.warn(
-            "WakeSolver.get_SmartBounds() is deprecated since Wakis 0.9.0. "
-            "Use IDDEFIX's EvolutionaryAlgorithm.estimate_bounds() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.get_SmartBounds() is deprecated since Wakis 0.9.0. "
+            "Use IDDEFIX's EvolutionaryAlgorithm.estimate_bounds() instead."
         )
         import iddefix
 
@@ -1269,11 +1266,9 @@ class WakeSolver:
         DE_model : object
             Fitted DE model.
         """
-        warnings.warn(
-            "WakeSolver.get_DEmodel_fitting() is deprecated since Wakis 0.9.0. "
-            "Fit impedance data with IDDEFIX's EvolutionaryAlgorithm instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.get_DEmodel_fitting() is deprecated since Wakis 0.9.0. "
+            "Fit impedance data with IDDEFIX's EvolutionaryAlgorithm instead."
         )
         import iddefix
 
@@ -1381,11 +1376,9 @@ class WakeSolver:
         wake_potential : ndarray
             Extrapolated wake potential [V/pC].
         """
-        warnings.warn(
-            "WakeSolver.get_extrapolated_wake() is deprecated since Wakis 0.9.0. "
-            "Use the fitted IDDEFIX model's get_wake_potential() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.get_extrapolated_wake() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_wake_potential() instead."
         )
         if self.DE_model is None:
             raise AttributeError(
@@ -1430,11 +1423,9 @@ class WakeSolver:
         wake_function : ndarray
             Extrapolated wake function.
         """
-        warnings.warn(
-            "WakeSolver.get_extrapolated_wake_function() is deprecated since Wakis 0.9.0. "
-            "Use the fitted IDDEFIX model's get_wake() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.get_extrapolated_wake_function() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_wake() instead."
         )
         if self.DE_model is None:
             raise AttributeError(
@@ -1474,11 +1465,9 @@ class WakeSolver:
         impedance : ndarray
             Extrapolated impedance [Ohm].
         """
-        warnings.warn(
-            "WakeSolver.get_extrapolated_impedance() is deprecated since Wakis 0.9.0. "
-            "Use the fitted IDDEFIX model's get_impedance() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.get_extrapolated_impedance() is deprecated since Wakis 0.9.0. "
+            "Use the fitted IDDEFIX model's get_impedance() instead."
         )
         if self.DE_model is None:
             raise AttributeError(
@@ -1528,12 +1517,10 @@ class WakeSolver:
         Z : ndarray
             Impedance array.
         """
-        warnings.warn(
-            "WakeSolver.calc_impedance_from_wake() is deprecated since Wakis 0.9.0. "
+        print(
+            "[!] WakeSolver.calc_impedance_from_wake() is deprecated since Wakis 0.9.0. "
             "Use iddefix.compute_fft(), or iddefix.compute_deconvolution() "
-            "for a Gaussian wake potential.",
-            DeprecationWarning,
-            stacklevel=2,
+            "for a Gaussian wake potential."
         )
         if type(wake) is list:
             t = wake[0]
@@ -1608,11 +1595,9 @@ class WakeSolver:
         wake : ndarray
             Wake function.
         """
-        warnings.warn(
-            "WakeSolver.calc_wake_from_impedance() is deprecated since Wakis 0.9.0. "
-            "Use iddefix.compute_ineffint() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        print(
+            "[!] WakeSolver.calc_wake_from_impedance() is deprecated since Wakis 0.9.0. "
+            "Use iddefix.compute_ineffint() instead."
         )
         if len(impedance) == 2:
             f = impedance[0]

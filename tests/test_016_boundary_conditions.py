@@ -265,16 +265,17 @@ def test_abc_does_not_modify_metric_operators():
     np.testing.assert_array_equal(abc.itDa.diagonal(), reference.itDa.diagonal())
 
 
-def test_abc_warns_when_faces_share_edges():
+def test_abc_shared_edges_notice(capsys):
     """Multi-axis Mur faces report that their shared edges are order dependent."""
     grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 4, 4, verbose=0)
-    with pytest.warns(RuntimeWarning, match="share edges"):
-        SolverFIT3D(
-            grid,
-            bc_low=["abc", "abc", "periodic"],
-            bc_high=["abc", "abc", "periodic"],
-            verbose=0,
-        )
+    SolverTD(
+        grid,
+        bc_low=["abc", "abc", "periodic"],
+        bc_high=["abc", "abc", "periodic"],
+        verbose=0,
+    )
+    notice = capsys.readouterr().out
+    assert "[!]" in notice and "share edges" in notice
 
 
 @pytest.mark.parametrize("axis,component", [(0, "z"), (1, "x"), (2, "y")])
