@@ -95,7 +95,7 @@ wake = wakis.WakeSolver(
 )
 
 # Define the electromagnetic solver settings
-solver = wakis.SolverFIT3D(
+solver = wakis.SolverTD(
     grid,
     wake,
     bc_low=["pec", "pec", "pec"],

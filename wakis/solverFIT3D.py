@@ -32,7 +32,7 @@ except ImportError:
     imported_mkl = False
 
 
-class SolverFIT3D(PlotMixin, RoutinesMixin, Solver):
+class SolverTD(PlotMixin, RoutinesMixin, Solver):
     def __init__(
         self,
         grid,
@@ -1771,10 +1771,20 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, Solver):
         """
         Reset dynamic field arrays (E, H, J) to zero across the simulation.
 
-        Useful when reusing a ``SolverFIT3D`` instance for a new run without
+        Useful when reusing a ``SolverTD`` instance for a new run without
         reconstructing the entire object.
         """
         for d in ["x", "y", "z"]:
             self.E[:, :, :, d] = 0.0
             self.H[:, :, :, d] = 0.0
             self.J[:, :, :, d] = 0.0
+
+
+class SolverFIT3D(SolverTD):
+    """Deprecated name for the time-domain solver."""
+
+    def __init__(self, *args, **kwargs):
+        print(
+            "[!] SolverFIT3D is deprecated. Use SolverTD for time-domain simulations."
+        )
+        super().__init__(*args, **kwargs)

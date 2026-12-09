@@ -4,17 +4,17 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from wakis import GridFIT3D, Solver, SolverFIT3D
+from wakis import GridFIT3D, Solver, SolverFIT3D, SolverTD
 from wakis.sources import Pulse
 
 
 def make_solver(bcs=None, **kwargs):
     grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
     bcs = ["periodic"] * 3 if bcs is None else bcs
-    return SolverFIT3D(grid, bc_low=bcs.copy(), bc_high=bcs.copy(), verbose=0, **kwargs)
+    return SolverTD(grid, bc_low=bcs.copy(), bc_high=bcs.copy(), verbose=0, **kwargs)
 
 
-@pytest.mark.parametrize("solver_class", [Solver, SolverFIT3D])
+@pytest.mark.parametrize("solver_class", [Solver, SolverTD])
 @pytest.mark.parametrize("axis,name", enumerate("xyz"))
 def test_nonperiodic_derivative_stops_at_boundary(axis, name, solver_class):
     """Forward differences reach the boundary node without crossing it."""
@@ -33,6 +33,22 @@ def test_nonperiodic_derivative_stops_at_boundary(axis, name, solver_class):
     np.testing.assert_allclose(
         derivative @ values.ravel(order="F"), expected.ravel(order="F")
     )
+
+
+def test_legacy_solver_constructor(capsys):
+    """Only the old constructor prints a migration notice."""
+    from wakis.solverFIT3D import SolverFIT3D as LegacySolver
+
+    grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
+    assert SolverFIT3D is LegacySolver
+    solver = SolverFIT3D(grid, verbose=0)
+    solver.one_step()
+    assert isinstance(solver, SolverTD)
+    notice = capsys.readouterr().out
+    assert "[!]" in notice and "SolverTD" in notice
+
+    SolverTD(grid, verbose=0).one_step()
+    assert not capsys.readouterr().out
 
 
 def test_solver_grid_coordinates():
