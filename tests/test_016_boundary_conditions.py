@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from wakis import GridFIT3D, SolverFIT3D
+from wakis import GridFIT3D, Solver, SolverFIT3D
 from wakis.sources import Pulse
 
 
@@ -14,10 +14,12 @@ def make_solver(bcs=None, **kwargs):
     return SolverFIT3D(grid, bc_low=bcs.copy(), bc_high=bcs.copy(), verbose=0, **kwargs)
 
 
+@pytest.mark.parametrize("solver_class", [Solver, SolverFIT3D])
 @pytest.mark.parametrize("axis,name", enumerate("xyz"))
-def test_nonperiodic_derivative_stops_at_boundary(axis, name):
+def test_nonperiodic_derivative_stops_at_boundary(axis, name, solver_class):
     """Forward differences reach the boundary node without crossing it."""
-    solver = make_solver(bcs=["pec"] * 3)
+    grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
+    solver = solver_class(grid, bc_low=["pec"] * 3, bc_high=["pec"] * 3, verbose=0)
     shape = (solver.Nx, solver.Ny, solver.Nz)
     values = np.random.default_rng(1).normal(size=shape)
     expected = np.zeros(shape)

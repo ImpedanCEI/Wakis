@@ -17,10 +17,10 @@ from .field import Field
 
 
 class BCsMixin:
-    """Configure and apply boundary conditions for ``SolverFIT3D``.
+    """Configure and apply boundary conditions for FIT-based solvers.
 
     Provides the internal PEC, PMC, periodic, ABC, PML, CPML, and TFSF setup
-    routines used when the solver initializes and advances its fields.
+    routines used during operator assembly and time integration.
     """
 
     def _apply_bc_to_C(self):

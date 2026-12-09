@@ -8,17 +8,12 @@ import time
 import h5py
 import numpy as np
 from scipy.constants import c as c_light
-from scipy.constants import epsilon_0 as eps_0
-from scipy.constants import mu_0 as mu_0
-from scipy.sparse import csc_matrix as sparse_mat
-from scipy.sparse import diags, hstack, vstack
+from scipy.sparse import diags
 
-from .boundaries import BCsMixin
 from .field import Field
-from .logger import Logger
-from .materials import material_lib
 from .plotting import PlotMixinSolver as PlotMixin
 from .routines import RoutinesMixin
+from .solver import Solver
 
 try:
     import cupy as cp
@@ -37,7 +32,7 @@ except ImportError:
     imported_mkl = False
 
 
-class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
+class SolverFIT3D(PlotMixin, RoutinesMixin, Solver):
     def __init__(
         self,
         grid,
@@ -169,52 +164,40 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
 
         if verbose:
             print("Initializing Electromagnetic solver...")
-        self.verbose = verbose
         t0 = time.time()
-        self.logger = Logger()
 
         # Flags
         self.step_0 = True
         self.nstep = int(0)
         self.plotter_active = False
         self.use_conductors = use_conductors
-        self.use_stl = use_stl and bool(grid.stl_solids)
         self.use_gpu = use_gpu
-        self.use_mpi = use_mpi
         self.use_sibc = use_sibc
         self.fmax = fmax  # nominal frequency of interest [Hz]
-        self.activate_abc = False  # Will turn true if abc BCs are chosen
-        self.activate_pml = False  # Will turn true if pml BCs are chosen
-        self.activate_cpml = False  # Will turn true if cpml BCs are chosen
         self.source_type = str(source_type).lower()  # 'direct' or 'tfsf'
         if self.source_type not in ("direct", "tfsf"):
             raise ValueError(
                 f"Invalid source_type={source_type!r}; expected 'direct' or 'tfsf'."
             )
-        self.use_conductivity = False  # Will turn true with conductive material or pml
         self.imported_mkl = imported_mkl  # Use MKL backend when available
         self.one_step = self._one_step
 
+        Solver.__init__(
+            self,
+            grid,
+            bc_low=bc_low,
+            bc_high=bc_high,
+            use_stl=use_stl,
+            use_mpi=use_mpi,
+            dtype=dtype,
+            bg=bg,
+            verbose=verbose,
+        )
+        if self.use_mpi and self.grid.use_mpi:
+            self.one_step = self._mpi_one_step
         if self.use_stl:
             self.use_conductors = False
         self.update_logger(["use_gpu", "use_mpi", "source_type"])
-
-        # Grid
-        self.grid = grid
-        self.L = grid.L
-        self.iA = grid.iA
-        self.tL = grid.tL.copy()  # will change with periodic BCs
-        self.itA = grid.itA.copy()  # will change with periodic BCs
-        self.background = bg
-        self.Nx = self.grid.Nx
-        self.Ny = self.grid.Ny
-        self.Nz = self.grid.Nz
-        self.N = self.Nx * self.Ny * self.Nz
-
-        self.dx, self.dy, self.dz = self.grid.dx, self.grid.dy, self.grid.dz
-        self.x, self.y, self.z = self.grid.x, self.grid.y, self.grid.z
-        self.tx, self.ty, self.tz = self.grid.tx, self.grid.ty, self.grid.tz
-        self.update_logger(["grid", "background"])
 
         # Wake computation
         self.wake = wake
@@ -226,7 +209,6 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             print(f"    * Maximum frequency set to fmax={self.fmax / 1e9} GHz")
 
         # Fields
-        self.dtype = dtype
         self.E = Field(
             self.Nx,
             self.Ny,
@@ -251,137 +233,6 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             dtype=self.dtype,
             coordinates=self.grid.primal_coords,
         )
-
-        # MPI init
-        if self.use_mpi:
-            if self.grid.use_mpi:
-                self._mpi_initialize()
-                self.one_step = self._mpi_one_step
-            else:
-                print(
-                    "[!] Grid not subdivided for MPI, set `use_mpi`=True also in \
-                    `GridFIT3D` to enable MPI"
-                )
-
-        # Curl operator
-        if verbose:
-            print("Assembling operator matrices...")
-
-        # Incidence matrices Px Py Pz
-        # Terminal nodes have no forward primal edge on their respective axis.
-        # Keep DIA storage for the precomputed CPML derivatives used each step.
-        rows = np.arange(self.N)
-        active_x = (rows % self.Nx != self.Nx - 1).astype(np.int8)
-        self.Px = diags(
-            [-active_x, active_x[:-1]],
-            [0, 1],
-            shape=(self.N, self.N),
-            dtype=np.int8,
-            format="dia",
-        )
-
-        active_y = ((rows // self.Nx) % self.Ny != self.Ny - 1).astype(np.int8)
-        self.Py = diags(
-            [-active_y, active_y[: -self.Nx]],
-            [0, self.Nx],
-            shape=(self.N, self.N),
-            dtype=np.int8,
-            format="dia",
-        )
-
-        active_z = ((rows // (self.Nx * self.Ny)) % self.Nz != self.Nz - 1).astype(
-            np.int8
-        )
-        self.Pz = diags(
-            [-active_z, active_z[: (-self.Nx * self.Ny)]],
-            [0, (self.Nx * self.Ny)],
-            shape=(self.N, self.N),
-            dtype=np.int8,
-            format="dia",
-        )
-
-        # Curl matrix
-        self.C = vstack(
-            [
-                hstack([sparse_mat((self.N, self.N)), -self.Pz, self.Py]),
-                hstack([self.Pz, sparse_mat((self.N, self.N)), -self.Px]),
-                hstack([-self.Py, self.Px, sparse_mat((self.N, self.N))]),
-            ],
-            format="csr",
-            dtype=np.int8,
-        )
-
-        # Boundaries to C
-        if verbose:
-            print("Applying boundary conditions...")
-        self.bc_low = bc_low
-        self.bc_high = bc_high
-        self.update_logger(["bc_low", "bc_high"])
-        self._apply_bc_to_C()
-
-        # Diagonal matrices for grid metrics
-        self.Ds = diags(
-            self.L.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-        self.iDa = diags(
-            self.iA.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-
-        self.tDs = diags(
-            self.tL.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-        self.itDa = diags(
-            self.itA.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-
-        # Materials
-        if verbose:
-            print("Adding material tensors...")
-        if type(bg) is str:
-            bg = material_lib[bg.lower()]
-
-        if len(bg) == 3 and bg[2] > 0.0:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                bg[2],
-            )
-            if not bg == [1.0, 1.0, 0.0]:
-                self.use_conductivity = True
-        else:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                0.0,
-            )
-
-        self.ieps = Field(
-            self.Nx,
-            self.Ny,
-            self.Nz,
-            dtype=self.dtype,
-            coordinates=self.grid.primal_coords,
-        )
-        self.ieps.array.fill(1.0 / self.eps_bg)
-        self.imu = Field(
-            self.Nx,
-            self.Ny,
-            self.Nz,
-            dtype=self.dtype,
-            coordinates=self.grid.dual_coords,
-        )
-        self.imu.array.fill(1.0 / self.mu_bg)
-        self.sigma = Field(
-            self.Nx,
-            self.Ny,
-            self.Nz,
-            dtype=self.dtype,
-            coordinates=self.grid.primal_coords,
-        )
-        self.sigma.array.fill(self.sigma_bg)
-
-        if self.use_stl:
-            self._apply_stl_materials()
 
         # Fill PML BCs
         if self.activate_pml:
@@ -468,15 +319,7 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         # Pre-computing
         if verbose:
             print("Pre-computing...")
-        self.iDeps = diags(
-            self.ieps.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-        self.iDmu = diags(
-            self.imu.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
-        self.Dsigma = diags(
-            self.sigma.toarray(), shape=(3 * self.N, 3 * self.N), dtype=self.dtype
-        )
+        self._assemble_material_matrices()
 
         if self.activate_cpml:
             self._initialize_CPML_matrices()  # Calculate diagonal matrices for CPML update equations
@@ -502,10 +345,6 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
                 coordinates=self.grid.dual_coords,
             )
             self.injection_done = True
-        self.tdx = self.tL[:, 0, 0, "x"]
-        self.tdy = self.tL[0, :, 0, "y"]
-        self.tdz = self.tL[0, 0, :, "z"]
-
         if imported_mkl and not self.use_gpu:  # MKL backend for CPU
             if verbose:
                 print("Using MKL backend for time-stepping...")
@@ -701,69 +540,13 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
                 dtype=self.dtype,
             )
         elif tensor == "all":
-            self.iDeps = diags(
-                self.ieps.toarray(),
-                shape=(3 * self.N, 3 * self.N),
-                dtype=self.dtype,
-            )
-            self.iDmu = diags(
-                self.imu.toarray(),
-                shape=(3 * self.N, 3 * self.N),
-                dtype=self.dtype,
-            )
-            self.Dsigma = diags(
-                self.sigma.toarray(),
-                shape=(3 * self.N, 3 * self.N),
-                dtype=self.dtype,
-            )
+            self._assemble_material_matrices()
 
         if self.verbose:
             print("Re-Pre-computing ...")
         self.tDsiDmuiDaC = self.iDa * self.iDmu * self.C * self.Ds
         self.itDaiDepsDstC = self.iDeps * self.itDa * self.C.transpose() * self.tDs
         self.step_0 = False
-
-    def _apply_stl_materials(self):
-        """Assign material coefficients from primal and dual staggered masks.
-
-        Solid order determines overlap precedence: later solids overwrite
-        earlier ones. Unoccupied and inactive terminal entries retain the
-        background coefficients. Primal masks locate ieps/sigma; dual masks
-        locate imu. TF/SF-specific PEC constraints are applied separately during
-        boundary initialization.
-
-        Raises
-        ------
-        ValueError
-            If a solid lacks a packed primal or dual mask (for example, an old grid
-            restored from a scalar-mask HDF5 file).
-        """
-        self.stl_solids = self.grid.stl_solids
-        self.stl_materials = self.grid.stl_materials
-        self.stl_colors = self.grid.stl_colors
-
-        for key in self.stl_solids:
-            if key not in self.grid.primal_masks or key not in self.grid.dual_masks:
-                raise ValueError(
-                    f"Solid '{key}' has no material mask. "
-                    "Recreate the grid using legacy or voxelize_rectilinear."
-                )
-            mask = self.grid.primal_masks[key].array
-            eps = self.stl_materials[key][0] * eps_0
-            mu = self.stl_materials[key][1] * mu_0
-            sigma = self.stl_materials[key][2]
-            if sigma > 0.0:
-                if self.verbose and sigma > 10 * eps / eps_0:
-                    print(
-                        f"[!] High conductivity in solid '{key}' may reduce the "
-                        "simulation timestep."
-                    )
-                self.use_conductivity = True
-
-            # Direct assignment avoids inf*0 for PEC and preserves background values
-            self.imu.array[self.grid.dual_masks[key].array] = 1.0 / mu
-            self.ieps.array[mask] = 1.0 / eps
-            self.sigma.array[mask] = sigma
 
     def _one_step_with_abc(self):
         """Wrap the selected backend timestep with the longitudinal Mur ABC."""
@@ -1455,16 +1238,6 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
         if self.use_mpi:
             self._mpi_communicate(self.E)
 
-    def _mpi_initialize(self):
-        self.comm = self.grid.comm
-        self.rank = self.grid.rank
-        self.size = self.grid.size
-
-        self.NZ = self.grid.NZ
-        self.ZMIN = self.grid.ZMIN
-        self.ZMAX = self.grid.ZMAX
-        self.Z = self.grid.Z
-
     def _mpi_one_step(self):
         if self.step_0:
             self._set_ghosts_to_0()
@@ -2005,19 +1778,3 @@ class SolverFIT3D(PlotMixin, RoutinesMixin, BCsMixin):
             self.E[:, :, :, d] = 0.0
             self.H[:, :, :, d] = 0.0
             self.J[:, :, :, d] = 0.0
-
-    def update_logger(self, attrs):
-        """
-        Copy selected solver attributes into the internal ``Logger`` object.
-
-        Parameters
-        ----------
-        attrs : iterable of str
-            Names of attributes to copy to ``self.logger.solver``. Special case
-            'grid' copies the grid logger reference instead of a value.
-        """
-        for atr in attrs:
-            if atr == "grid":
-                self.logger.grid = self.grid.logger.grid
-            else:
-                self.logger.solver[atr] = getattr(self, atr)
