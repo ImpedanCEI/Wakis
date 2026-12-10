@@ -37,10 +37,12 @@ def test_nonperiodic_derivative_stops_at_boundary(axis, name, solver_class):
 
 def test_legacy_solver_constructor(capsys):
     """Only the old constructor prints a migration notice."""
-    from wakis.solverFIT3D import SolverFIT3D as LegacySolver
+    from wakis.solverTD import SolverFIT3D as LegacySolver
+    from wakis.solverTD import SolverTD as ModuleSolverTD
 
     grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
     assert SolverFIT3D is LegacySolver
+    assert SolverTD is ModuleSolverTD
     solver = SolverFIT3D(grid, verbose=0)
     solver.one_step()
     assert isinstance(solver, SolverTD)

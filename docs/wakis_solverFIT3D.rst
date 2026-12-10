@@ -1,5 +1,5 @@
-solverFIT3D module
-==================
+solverTD module
+===============
 
 ``wakis.SolverTD`` inherits its discrete FIT operators from ``wakis.Solver``.
 The base class assembles the incidence matrices, boundary-adjusted curl, and
@@ -13,7 +13,7 @@ for time-domain simulations.
 .. autoclass:: wakis.solver.Solver
    :members:
 
-.. automodule:: wakis.solverFIT3D
+.. automodule:: wakis.solverTD
    :members:
    :undoc-members:
    :show-inheritance:
