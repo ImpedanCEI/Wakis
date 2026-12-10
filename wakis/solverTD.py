@@ -276,6 +276,17 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
         # Timestep calculation
         if verbose:
             print("Calculating maximal stable timestep...")
+
+            # Relaxatiom time warning
+            if self.use_stl:
+                for key in self.stl_solids:
+                    eps_r, _, sigma = self.stl_materials[key][:3]
+                    if sigma > 0.0 and sigma > 10 * eps_r:
+                        print(
+                            f"[!] High conductivity in solid '{key}' may reduce the "
+                            "simulation timestep."
+                        )
+
         self.cfln = cfln
         if dt is None:
             self.dt = cfln / (

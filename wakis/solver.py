@@ -254,11 +254,6 @@ class Solver(BCsMixin):
             mu = self.stl_materials[key][1] * mu_0
             sigma = self.stl_materials[key][2]
             if sigma > 0.0:
-                if self.verbose and sigma > 10 * eps / eps_0:
-                    print(
-                        f"[!] High conductivity in solid '{key}' may reduce the "
-                        "simulation timestep."
-                    )
                 self.use_conductivity = True
 
             # Direct assignment avoids inf*0 for PEC and preserves background values
