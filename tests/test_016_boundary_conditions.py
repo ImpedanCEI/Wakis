@@ -4,20 +4,22 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from wakis import GridFIT3D, SolverFIT3D
+from wakis import GridFIT3D, Solver, SolverFIT3D, SolverTD
 from wakis.sources import Pulse
 
 
 def make_solver(bcs=None, **kwargs):
     grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
     bcs = ["periodic"] * 3 if bcs is None else bcs
-    return SolverFIT3D(grid, bc_low=bcs.copy(), bc_high=bcs.copy(), verbose=0, **kwargs)
+    return SolverTD(grid, bc_low=bcs.copy(), bc_high=bcs.copy(), verbose=0, **kwargs)
 
 
+@pytest.mark.parametrize("solver_class", [Solver, SolverTD])
 @pytest.mark.parametrize("axis,name", enumerate("xyz"))
-def test_nonperiodic_derivative_stops_at_boundary(axis, name):
+def test_nonperiodic_derivative_stops_at_boundary(axis, name, solver_class):
     """Forward differences reach the boundary node without crossing it."""
-    solver = make_solver(bcs=["pec"] * 3)
+    grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
+    solver = solver_class(grid, bc_low=["pec"] * 3, bc_high=["pec"] * 3, verbose=0)
     shape = (solver.Nx, solver.Ny, solver.Nz)
     values = np.random.default_rng(1).normal(size=shape)
     expected = np.zeros(shape)
@@ -31,6 +33,24 @@ def test_nonperiodic_derivative_stops_at_boundary(axis, name):
     np.testing.assert_allclose(
         derivative @ values.ravel(order="F"), expected.ravel(order="F")
     )
+
+
+def test_legacy_solver_constructor(capsys):
+    """Only the old constructor prints a migration notice."""
+    from wakis.solverTD import SolverFIT3D as LegacySolver
+    from wakis.solverTD import SolverTD as ModuleSolverTD
+
+    grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 5, 6, verbose=0)
+    assert SolverFIT3D is LegacySolver
+    assert SolverTD is ModuleSolverTD
+    solver = SolverFIT3D(grid, verbose=0)
+    solver.one_step()
+    assert isinstance(solver, SolverTD)
+    notice = capsys.readouterr().out
+    assert "[!]" in notice and "SolverTD" in notice
+
+    SolverTD(grid, verbose=0).one_step()
+    assert not capsys.readouterr().out
 
 
 def test_solver_grid_coordinates():
@@ -247,16 +267,17 @@ def test_abc_does_not_modify_metric_operators():
     np.testing.assert_array_equal(abc.itDa.diagonal(), reference.itDa.diagonal())
 
 
-def test_abc_warns_when_faces_share_edges():
+def test_abc_shared_edges_notice(capsys):
     """Multi-axis Mur faces report that their shared edges are order dependent."""
     grid = GridFIT3D(0, 1, 0, 1, 0, 1, 4, 4, 4, verbose=0)
-    with pytest.warns(RuntimeWarning, match="share edges"):
-        SolverFIT3D(
-            grid,
-            bc_low=["abc", "abc", "periodic"],
-            bc_high=["abc", "abc", "periodic"],
-            verbose=0,
-        )
+    SolverTD(
+        grid,
+        bc_low=["abc", "abc", "periodic"],
+        bc_high=["abc", "abc", "periodic"],
+        verbose=0,
+    )
+    notice = capsys.readouterr().out
+    assert "[!]" in notice and "share edges" in notice
 
 
 @pytest.mark.parametrize("axis,component", [(0, "z"), (1, "x"), (2, "y")])
