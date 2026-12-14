@@ -358,6 +358,37 @@ At each TF/SF boundary, curl corrections add or subtract the incident fields. A 
 - **Staggering:** E and H profiles use their respective sample positions and times.
 - **Cutoff:** injection ends when the bunch centre passes the exit plane by **8σ**. The omitted charge is approximately $6.2\times10^{-16}$ of the bunch, compared with $2.9\times10^{-7}$ at 5σ. The later cutoff reduces the residual amplified by transverse wake integration.
 
+(short-bunch-self-wake-suppression)=
+#### Short-bunch self-wake suppression
+
+**Origin of the numerical wake.** A $\beta=1$ bunch in a straight vacuum PEC pipe has $E_z^i=0$ and zero geometric wake. Write its rigid profile as $g(z,t)=\lambda(s)$ with $s=z_{\min}+c(t-t_i)-z$. On a uniform grid, centered space and time differences sample the profile over different distances, $\Delta z$ and $c\Delta t$. Their leading Taylor terms differ by a term proportional to $[\Delta z^2-(c\Delta t)^2]\lambda'''(s)$. The Panofsky–Wenzel integral reduces the derivative order by one. For a Gaussian of fixed charge and pipe geometry, the resulting transverse artifact scales as $[\Delta z^2-(c\Delta t)^2]/\sigma_z^3$.
+
+**Discrete correction.** Since $\partial_z g=-\partial_t g/c$, a centered time difference gives a second estimate of the axial derivative of the incident bunch. In the expressions below, $J(z,t)=(qc/A_{\perp})g(z,t)$ is the current density used to normalize the templates, with $A_{\perp}$ the transverse dual area at the source. The differences are written before division by the axial spacing, as in `beam.py`.
+
+- **Faraday update on the dual grid.** At $z_{k+1/2}$, the primal difference `electric_space` is $J(z_{k+1},t)-J(z_k,t)$. The equivalent `electric_time` is
+
+  $$
+  \frac{\Delta z_k}{c\Delta t}
+  \left[J(z_{k+1/2},t-\Delta t/2)-J(z_{k+1/2},t+\Delta t/2)\right],
+  \qquad \Delta z_k = z_{k+1}-z_k.
+  $$
+
+  The solver subtracts the template-scaled `electric_space - electric_time` from the axial terms `dxzEy` and `dyzEx` through `E_trans`.
+
+- **Ampère update on the primal grid.** At $z_k$, the dual difference `magnetic_space` is $J(z_{k+1/2},t+\Delta t/2)-J(z_{k-1/2},t+\Delta t/2)$. The equivalent `magnetic_time` is
+
+  $$
+  \frac{\widetilde{\Delta z}_k}{c\Delta t}
+  \left[J(z_k,t)-J(z_k,t+\Delta t)\right],
+  \qquad \widetilde{\Delta z}_k = z_{k+1/2}-z_{k-1/2}.
+  $$
+
+  The solver adds the template-scaled `magnetic_time - magnetic_space` to the axial terms `dtxzHy` and `dtyzHx` through `H_trans`.
+
+**Field templates.** In the total-field region, each Poisson template is interpolated as $T_{\mathrm{low}}+w\,\Delta T$, where $\Delta T=T_{\mathrm{high}}-T_{\mathrm{low}}$ is stored as `delta`. The weight $w=(z_*-z_{\mathrm{low}})/(z_{\mathrm{high}}-z_{\mathrm{low}})$ uses the corresponding primal or dual update position $z_*$.
+
+Current deposition and the FIT update of the remaining fields keep their usual form. Aperture changes still drive physical wakes, and scattered waves and staircase geometry retain their mesh dependence. See [Kärkkäinen et al., *Low-Dispersion Wake Field Calculation Tools*, ICAP 2006](https://proceedings.jacow.org/icap06/PAPERS/MOM2IS03.PDF) for background on numerical dispersion.
+
 ```{tip}
 #### ⚙️ Source callbacks
 
