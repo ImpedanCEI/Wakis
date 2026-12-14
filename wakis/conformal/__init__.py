@@ -24,6 +24,6 @@ alone, so the engines are interchangeable.
 applies the physics.
 """
 
-from .conformal import CONFORMAL_BACKENDS, Conformal
+from .conformal import Conformal
 
-__all__ = ["CONFORMAL_BACKENDS", "Conformal"]
+__all__ = ["Conformal"]

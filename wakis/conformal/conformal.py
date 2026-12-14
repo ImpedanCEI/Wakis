@@ -32,13 +32,6 @@ from .stabilization import (
     timestep_factor,
 )
 
-# Engines computing the STL intersections: each takes the grid (with its
-# node classification, ``grid.conformal.region_ids``) and returns its edge
-# fractions, its represented crossings and its geometry diagnostics.
-CONFORMAL_BACKENDS = {"raytracing": trace_intersections}
-
-OPTIONS = ("method", "tol", "stabilization", "area_floor", "min_edge_fraction")
-
 
 class Conformal:
     """
@@ -111,28 +104,38 @@ class Conformal:
     """
 
     def __init__(self, options=None, background_material=None):
+        defaults = {
+            "method": "raytracing",
+            "tol": 1e-3,
+            "stabilization": "area_floor",
+            "area_floor": None,
+            "min_edge_fraction": None,
+        }
         options = {} if options is None else dict(options)
-        unknown = set(options) - set(OPTIONS)
+        unknown = set(options) - set(defaults)
         if unknown:
             raise ValueError(
-                f"Unknown conformal_options {sorted(unknown)}; valid: {OPTIONS}."
+                f"Unknown conformal_options {sorted(unknown)}; "
+                f"valid: {tuple(defaults)}."
             )
-        self.method = str(options.get("method", "raytracing")).lower()
-        if self.method not in CONFORMAL_BACKENDS:
+        options = {**defaults, **options}
+
+        self.method = str(options["method"]).lower()
+        if self.method != "raytracing":
             raise ValueError(
-                f"conformal_options['method'] must be one of "
-                f"{tuple(CONFORMAL_BACKENDS)}, got {self.method!r}."
+                "conformal_options['method'] must be 'raytracing', "
+                f"got {self.method!r}."
             )
-        self.tol = float(options.get("tol", 1e-3))
+        self.tol = float(options["tol"])
         if not 0.0 < self.tol < 0.5:
             raise ValueError(
                 f"conformal_options['tol'] must be in (0, 0.5), got {self.tol}."
             )
         self.stabilization, self.area_floor, self.min_edge_fraction = (
             stabilization_settings(
-                options.get("stabilization", "area_floor"),
-                options.get("area_floor"),
-                options.get("min_edge_fraction"),
+                options["stabilization"],
+                options["area_floor"],
+                options["min_edge_fraction"],
             )
         )
         self.set_regions({}, {}, background_material)
@@ -150,7 +153,13 @@ class Conformal:
     @property
     def options(self):
         """The validated options, as accepted by ``conformal_options``."""
-        return {name: getattr(self, name) for name in OPTIONS}
+        return {
+            "method": self.method,
+            "tol": self.tol,
+            "stabilization": self.stabilization,
+            "area_floor": self.area_floor,
+            "min_edge_fraction": self.min_edge_fraction,
+        }
 
     def set_regions(self, stl_keys, stl_materials, background_material):
         """Number the background and the STL solids (``solid_ids``)."""
@@ -190,13 +199,12 @@ class Conformal:
                 ids[node_masks[key]] = region_id
             self.region_ids[grid_type] = ids
 
-        engine = CONFORMAL_BACKENDS[self.method]
         (
             self.edge_fractions,
             self.edge_intersections,
             self.layer_crossings,
             self.diagnostics,
-        ) = engine(grid)
+        ) = trace_intersections(grid)
         self.face_fractions = {
             grid_type: split_faces(grid, grid_type, edges)
             for grid_type, edges in self.edge_intersections.items()
@@ -450,9 +458,7 @@ class Conformal:
         (whose STL dictionaries and coordinates are already loaded). The cut
         data is recomputed with ``build``.
         """
-        conformal = cls(
-            {name: group.attrs[name] for name in OPTIONS}, grid.background_material
-        )
+        conformal = cls(dict(group.attrs), grid.background_material)
         for name, grid_type in (
             ("primal_node_masks", "primal"),
             ("dual_node_masks", "dual"),
