@@ -10,7 +10,7 @@ import pytest
 import pyvista as pv
 from scipy.constants import c, epsilon_0
 
-from wakis import GridFIT3D, SolverFIT3D, WakeSolver
+from wakis import GridFIT3D, SolverFIT3D, SolverTD, WakeSolver
 from wakis.sources import Beam
 from wakis.sources.beam import Z0
 
@@ -251,6 +251,167 @@ def test_straight_pipe_wake(tmp_path, straight_pipe_grid, dtype):
     dc_tolerance = 0.1 if dtype == np.float32 else 0.005
     assert abs(wake.Zx[0]) < dc_tolerance
     assert abs(wake.Zy[0]) < dc_tolerance
+
+
+def test_dispersion_straight_pipe_wake(tmp_path):
+    """An off-axis relativistic bunch should produce no geometric wake in a straight pipe.
+
+    Use the 5 mm bunch and rectangular PEC pipe from issue #136. Check that
+    the longitudinal wake stays near zero over the full record and the
+    transverse wake stays near zero around the bunch, where dispersion
+    previously produced a dip.
+    """
+    dz = 0.0005
+    dz_cells = round(0.2 / dz)
+    grid = GridFIT3D(
+        x=np.linspace(-0.006, 0.006, 25),
+        y=np.linspace(-0.0025, 0.0025, 11),
+        z=np.linspace(0, 0.2, dz_cells + 1),
+        verbose=0,
+    )
+    wake = WakeSolver(
+        sigmaz=0.005,
+        ysource=0.001,
+        wakelength=0.08,
+        skip_cells=round(0.009 / dz),
+        save=False,
+        verbose=0,
+        results_folder=str(tmp_path),
+        Ez_file=str(tmp_path / "wake.h5"),
+    )
+    corrected = SolverTD(
+        grid,
+        wake,
+        bc_low=["pec", "pec", "cpml"],
+        bc_high=["pec", "pec", "cpml"],
+        n_pml=round(0.005 / dz),
+        verbose=0,
+    )
+    corrected.wakesolve(compute_plane="both")
+
+    s = corrected.wake.s
+    prompt = np.abs(s) <= 0.02
+    assert np.max(np.abs(corrected.wake.WP)) < 1e-6  # V/pC
+    # Issue #136 measured a -0.0885 V/pC leading dip on this mesh.
+    assert np.max(np.abs(corrected.wake.WPy[prompt])) < 1e-6  # V/pC
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_dispersion_preserves_pulse(dtype):
+    """TF/SF injection should preserve an independently seeded longitudinal pulse.
+
+    A relativistic bunch contributes no longitudinal electric field in a
+    straight PEC pipe. By superposition, adding it should leave an existing
+    Ez pulse unchanged. Start both solvers with the same pulse and inject
+    the bunch into only one. Compare Ez during propagation and absorption
+    by CPML, allowing for roundoff in each solver precision.
+    """
+    dz = 0.0005
+    dz_cells = round(0.2 / dz)
+    grid = GridFIT3D(
+        x=np.linspace(-0.006, 0.006, 25),
+        y=np.linspace(-0.0025, 0.0025, 11),
+        z=np.linspace(0, 0.2, dz_cells + 1),
+        verbose=0,
+    )
+    boundary = ["pec", "pec", "cpml"]
+    corrected = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=10, dtype=dtype, verbose=0
+    )
+    reference = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=10, dtype=dtype, verbose=0
+    )
+    pulse = (
+        1e5
+        * np.cos(np.pi * reference.x[:, None, None] / 0.012)
+        * np.cos(np.pi * reference.y[None, :, None] / 0.005)
+        * np.exp(-0.5 * ((reference.tz[None, None, 1:] - 0.03) / 0.005) ** 2)
+    )
+    pulse[reference.ieps.to_matrix("z") == 0] = 0
+    for solver in (corrected, reference):
+        solver.E.to_matrix("z")[:, :, :-1] = pulse[:, :, :-1]
+
+    initial_norm = np.linalg.norm(pulse)
+    # Float32 rounds the curl of the much larger transverse beam field.
+    tolerance = 2e-3 if dtype == np.float32 else 1e-8
+    checkpoints = (100, 300, 600)
+
+    def compare(solver, t):
+        reference.one_step()
+        if round(t / float(solver.dt)) + 1 in checkpoints:
+            difference = np.linalg.norm(solver.E.field_z - reference.E.field_z)
+            assert difference / initial_norm < tolerance
+
+    beam = Beam(sigmaz=0.005, ysource=0.001)
+    corrected.emsolve(Nt=checkpoints[-1], source=beam, callback=compare)
+
+
+def test_dispersion_preserves_taper_wake(tmp_path):
+    """TF/SF should suppress the numerical dip while retaining the taper's wake.
+
+    Use an asymmetric PEC jaw to excite a transverse wake. Check that the
+    leading dip is suppressed on the coarse mesh and that halving the axial
+    cell size gives comparable peak position, peak amplitude, and downstream wake.
+    """
+    # The PEC jaw has two slopes and a flat throat.
+    section = [
+        (-0.007, 0.0030, 0.065),
+        (-0.007, 0.00165, 0.090),
+        (-0.007, 0.00165, 0.110),
+        (-0.007, 0.0030, 0.135),
+        (-0.007, 0.0040, 0.135),
+        (-0.007, 0.0040, 0.065),
+    ]
+    surface = pv.PolyData(np.array(section), faces=[6, *range(6)])
+    tapered_jaw = tmp_path / "jaw.stl"
+    surface.extrude((0.014, 0, 0), capping=True).triangulate().save(tapered_jaw)
+
+    wakes = []
+    for name, dz in (("coarse", 0.0005), ("fine", 0.00025)):
+        dz_cells = round(0.2 / dz)
+        grid = GridFIT3D(
+            x=np.linspace(-0.006, 0.006, 25),
+            y=np.linspace(-0.0025, 0.0025, 11),
+            z=np.linspace(0, 0.2, dz_cells + 1),
+            stl_solids={"jaw": str(tapered_jaw)},
+            stl_materials={"jaw": "pec"},
+            verbose=0,
+        )
+        wake = WakeSolver(
+            sigmaz=0.005,
+            ysource=0.001,
+            wakelength=0.08,
+            skip_cells=round(0.009 / dz),
+            save=False,
+            verbose=0,
+            results_folder=str(tmp_path),
+            Ez_file=str(tmp_path / f"{name}.h5"),
+        )
+        solver = SolverTD(
+            grid,
+            wake,
+            bc_low=["pec", "pec", "cpml"],
+            bc_high=["pec", "pec", "cpml"],
+            n_pml=round(0.005 / dz),
+            verbose=0,
+        )
+        solver.wakesolve(compute_plane="transverse")
+        wakes.append(solver.wake)
+
+    coarse, fine = wakes
+    leading = (coarse.s > -0.016) & (coarse.s < -0.005)
+    assert np.min(coarse.WPy[leading]) > -1e-3  # V/pC
+
+    coarse_peak, fine_peak = np.argmax(coarse.WPy), np.argmax(fine.WPy)
+    assert fine.WPy[fine_peak] > 0.5  # The asymmetric PEC jaw drives a nonzero wake.
+    assert abs(coarse.s[coarse_peak] - fine.s[fine_peak]) < 0.0005
+    np.testing.assert_allclose(coarse.WPy[coarse_peak], fine.WPy[fine_peak], rtol=0.12)
+
+    downstream = (fine.s >= 0.015) & (fine.s <= 0.070)
+    coarse_tail = np.interp(fine.s[downstream], coarse.s, coarse.WPy)
+    fine_tail = fine.WPy[downstream]
+    # Refining dz also changes the axial staircase approximation to the taper.
+    assert np.linalg.norm(coarse_tail - fine_tail) < 0.2 * np.linalg.norm(fine_tail)
 
 
 def test_tfsf_matches_serial_across_mpi_boundary():
