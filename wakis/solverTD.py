@@ -195,6 +195,12 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
         )
         if self.use_mpi and self.grid.use_mpi:
             self.one_step = self._mpi_one_step
+            # Absorbers select TF/SF for the whole beam path, including ranks
+            # that own no absorbing face.
+            if self.comm.allreduce(
+                self.source_type == "tfsf" or self.activate_pml or self.activate_cpml
+            ):
+                self.source_type = "tfsf"
         if self.use_stl:
             self.use_conductors = False
         self.update_logger(["use_gpu", "use_mpi", "source_type"])
