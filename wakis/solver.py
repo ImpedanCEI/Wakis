@@ -253,9 +253,6 @@ class Solver(BCsMixin):
 
         conformal = self.grid.conformal
         for key in self.stl_solids.keys():
-            eps = self.stl_materials[key][0] * eps_0
-            sigma = self.stl_materials[key][2]
-
             # PEC walls are conductors in the volumetric assignment: their
             # DOFs are eliminated, so their conductivity never enters the
             # field update.
@@ -263,16 +260,8 @@ class Solver(BCsMixin):
             if conformal.region_material_types[region_id] != "normal":
                 continue
 
-            if sigma > 0.0:
+            if self.stl_materials[key][2] > 0.0:
                 self.use_conductivity = True
-
-                if sigma > 10 * eps / eps_0:
-                    print(
-                        f"[!] Warning: High conductivity sigma={sigma} S/m "
-                        f"for solid '{key}' with low permittivity "
-                        f"epsilon_r={eps / eps_0} will considerably reduce "
-                        f"the maximal stable timestep."
-                    )
 
         conformal.assign_materials(
             self.grid,
@@ -317,11 +306,6 @@ class Solver(BCsMixin):
             mu = self.stl_materials[key][1] * mu_0
             sigma = self.stl_materials[key][2]
             if sigma > 0.0:
-                if self.verbose and sigma > 10 * eps / eps_0:
-                    print(
-                        f"[!] High conductivity in solid '{key}' may reduce the "
-                        "simulation timestep."
-                    )
                 self.use_conductivity = True
 
             # Direct assignment avoids inf*0 for PEC and preserves background values
