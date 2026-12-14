@@ -678,13 +678,13 @@ On the symmetric Wakis grid, the longitudinal electric field and beam current ar
 `wakesolve` saves physical $E_z$ edges only: HDF5 `z` contains their midpoints, and `dz` their lengths. Domain boundaries follow from the end midpoints: $z_\min=z_{1/2}-\Delta z_0/2$ and $z_\max=z_{N-3/2}+\Delta z_{N-2}/2$ for $N$ primal nodes. The zero-length high-side edge contributes no physical integral. For a bunch entering the low boundary $z_\min$ at time $t_i$, the discrete longitudinal integration samples the trajectory
 
 $$
-t_k(s)=t_i+\frac{z_{k+1/2}-z_\min+s}{v}, \qquad
+t_k(s)=t_i+\frac{z_{k+1/2}-z_\mathrm{min}+s}{v}, \qquad
 W_\parallel(s)=\frac{1}{q}\sum_k E_z(x_t,y_t,z_{k+1/2},t_k(s))\,\Delta z_k.
 $$
 
 `WakeSolver` linearly interpolates $E_z$ between the two stored steps that bracket $t_k(s)$. It uses the last stored value if $t_k(s)$ falls in the final time interval. Linear interpolation gives second-order time sampling where both bracketing samples exist.
 
-`skip_cells` trims the field samples and edge lengths together at both ends, while keeping the beam's time reference at $z_\min$. The 1D integral and the central point of the transverse stencil follow the same trajectory.
+`skip_cells` trims the field samples and edge lengths together at both ends, while keeping the beam's time reference at $z_\mathrm{min}$. The 1D integral and the central point of the transverse stencil follow the same trajectory.
 
 Wakis obtains the transverse wake potential from the 3D longitudinal wake potential using the Panofsky--Wenzel relation. With the $s$ and force signs used in Wakis,
 
