@@ -120,9 +120,8 @@ def thin_sheet_fill(grid):
     - at a sheet node whose neighbours on both sides along ``a`` lie
       outside (the sheet passes through the node).
 
-    Slots narrower than a cell (e.g. between RF fingers) are not resolved:
-    depending on the grid lines they stay open as a cell-sized hole or are
-    closed by the fill.
+    Sheets are moved to node planes, so slots between them (e.g. between
+    RF fingers) are quantized to the grid.
 
     Returns
     -------
