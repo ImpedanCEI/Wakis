@@ -251,18 +251,14 @@ class Solver(BCsMixin):
         self.stl_materials = self.grid.stl_materials
         self.stl_colors = self.grid.stl_colors
 
+        # PEC solids (eps_r = inf) are eliminated: their conductivity never
+        # enters the field update.
+        self.use_conductivity |= any(
+            material[2] > 0.0 and np.isfinite(material[0])
+            for material in self.stl_materials.values()
+        )
+
         conformal = self.grid.conformal
-        for key in self.stl_solids.keys():
-            # PEC walls are conductors in the volumetric assignment: their
-            # DOFs are eliminated, so their conductivity never enters the
-            # field update.
-            region_id = conformal.region_key_to_id[key]
-            if conformal.region_material_types[region_id] != "normal":
-                continue
-
-            if self.stl_materials[key][2] > 0.0:
-                self.use_conductivity = True
-
         conformal.assign_materials(
             self.grid,
             self.ieps,
