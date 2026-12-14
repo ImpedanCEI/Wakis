@@ -75,11 +75,3 @@ def material_values(material):
             f"A material needs [eps_r, mu_r] or [eps_r, mu_r, sigma], got {material!r}."
         )
     return values + [0.0] * (3 - len(values))
-
-
-def inferred_material_type(material):
-    """
-    Material type a material implies: "pec" for eps_r = inf, else
-    "normal".
-    """
-    return "pec" if np.isinf(material_values(material)[0]) else "normal"

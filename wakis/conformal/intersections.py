@@ -44,8 +44,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..materials import inferred_material_type
-
 
 @dataclass
 class EdgeFractions:
@@ -177,37 +175,6 @@ def node_coordinates(grid, grid_type):
     if grid_type == "primal":
         return grid.x, grid.y, grid.z
     return grid.tx, grid.ty, grid.tz
-
-
-def solid_ids(stl_keys, stl_materials, background_material):
-    """
-    Number the background and the STL solids for the conformal engines.
-
-    Solid ID 0 is the background; the STL solids get IDs 1, 2, ... in the
-    order of ``stl_keys``, which is also their precedence (later solids
-    overwrite earlier ones). The material type of each ID follows from its
-    material (``inferred_material_type``: "pec" for eps_r = inf, else
-    "normal"); a background without ``background_material`` is normal. Users keep
-    working with the STL keys.
-
-    Returns
-    -------
-    region_id_to_key, region_key_to_id, region_material_types : dict
-        The STL key of every ID (None for the background), the ID of every
-        key, and the material type of every ID.
-    """
-    region_id_to_key = {0: None}
-    region_key_to_id = {}
-    region_material_types = {
-        0: "normal"
-        if background_material is None
-        else inferred_material_type(background_material)
-    }
-    for region_id, key in enumerate(stl_keys, start=1):
-        region_id_to_key[region_id] = key
-        region_key_to_id[key] = region_id
-        region_material_types[region_id] = inferred_material_type(stl_materials[key])
-    return region_id_to_key, region_key_to_id, region_material_types
 
 
 def region_type_flags(grid):

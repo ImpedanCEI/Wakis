@@ -12,13 +12,13 @@ import numpy as np
 from scipy.constants import epsilon_0 as eps_0
 from scipy.constants import mu_0
 
+from ..materials import material_values
 from .intersections import (
     face_polygons,
     flat_field_index,
     node_coordinates,
     region_type_flags,
     report_diagnostics,
-    solid_ids,
     split_faces,
 )
 from .materials import conformal_materials, region_material_table
@@ -78,7 +78,7 @@ class Conformal:
         both fractions are 0 without the floor).
     region_id_to_key, region_key_to_id, region_material_types : dict
         Solid ID 0 is the background, the STL solids get 1, 2, ... in their
-        order (``intersections.solid_ids``).
+        order (``set_regions``).
     primal_node_masks, dual_node_masks : dict of ndarray of bool
         Per STL key, which primal and dual nodes lie inside the solid. The
         engines need them where solids overlap.
@@ -162,12 +162,30 @@ class Conformal:
         }
 
     def set_regions(self, stl_keys, stl_materials, background_material):
-        """Number the background and the STL solids (``solid_ids``)."""
-        (
-            self.region_id_to_key,
-            self.region_key_to_id,
-            self.region_material_types,
-        ) = solid_ids(stl_keys, stl_materials, background_material)
+        """
+        Number the background and the STL solids for the engines.
+
+        Solid ID 0 is the background; the STL solids get IDs 1, 2, ... in the
+        order of ``stl_keys``, which is also their precedence (later solids
+        overwrite earlier ones). Every ID is "pec" for eps_r = inf, else
+        "normal"; a background without ``background_material`` is normal.
+        Users keep working with the STL keys.
+        """
+
+        def material_type(material):
+            return "pec" if np.isinf(material_values(material)[0]) else "normal"
+
+        self.region_id_to_key = {0: None}
+        self.region_key_to_id = {}
+        self.region_material_types = {
+            0: "normal"
+            if background_material is None
+            else material_type(background_material)
+        }
+        for region_id, key in enumerate(stl_keys, start=1):
+            self.region_id_to_key[region_id] = key
+            self.region_key_to_id[key] = region_id
+            self.region_material_types[region_id] = material_type(stl_materials[key])
 
     def add_node_masks(self, key, mask):
         """
