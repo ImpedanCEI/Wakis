@@ -10,7 +10,7 @@ An engine measures how the STL solids cut the grid and returns the shared
 cut data; the physics modules build the FIT coefficients from that data
 alone, so the engines are interchangeable.
 
-- ``geometry``: ``Conformal``, the settings and cut data of a grid
+- ``conformal``: ``Conformal``, the settings and cut data of a grid
   (``GridFIT3D.conformal``), and the engine selection
 - ``intersections``: shared cut data, face split and diagnostics
 - ``raytracing``: engine, exact VTK line-triangle intersections
@@ -24,6 +24,6 @@ alone, so the engines are interchangeable.
 applies the physics.
 """
 
-from .geometry import CONFORMAL_BACKENDS, Conformal
+from .conformal import CONFORMAL_BACKENDS, Conformal
 
 __all__ = ["CONFORMAL_BACKENDS", "Conformal"]

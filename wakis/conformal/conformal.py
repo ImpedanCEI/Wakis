@@ -4,8 +4,8 @@
 # ########################################### #
 
 """
-Conformal geometry of a grid, kept as ``GridFIT3D.conformal``: the settings,
-the node classification and the cut data of the selected engine.
+``Conformal``, kept as ``GridFIT3D.conformal``: the settings, the node
+classification and the cut data of the selected engine.
 """
 
 import numpy as np
