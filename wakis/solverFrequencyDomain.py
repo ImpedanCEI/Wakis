@@ -17,10 +17,11 @@ try:
 except ImportError:
     PyPardisoSolver = None
 
-# Memory of a sparse direct factorization of a 3D FIT system with N unknowns,
-# alpha * N^(4/3) bytes (nested-dissection scaling). Calibrated on boxes and
-# cavities up to 7e4 unknowns: PARDISO 0.6-0.7 kB, SciPy's SuperLU 0.5-1.1 kB
-# (growing with N). A rough estimate for both.
+# Size of the factors of a 3D FIT system with N unknowns, alpha * N^(4/3)
+# bytes (nested-dissection scaling, Lipton, Rose and Tarjan 1979). Calibrated
+# on boxes and cavities up to 7e4 unknowns: PARDISO 0.6-0.7 kB, SciPy's
+# SuperLU 0.5-1.1 kB (growing with N, no nested-dissection ordering). The
+# peak of SuperLU is about twice its factors.
 MEMORY_PER_UNKNOWN_4_3 = 1e3
 
 
@@ -79,10 +80,12 @@ class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
         Estimate the memory of one factorization of the system matrix.
 
         Unlike time stepping, whose memory grows linearly with the number of
-        cells, a direct solve needs about 1 kB * N^(4/3) for N unknowns
-        (``memory_estimate`` [bytes]); e.g. 4.6 GB for 1e5 and 100 GB for 1e6
-        unknowns. Comparing it with the available memory is left to the
-        user, who can check it before any solve.
+        cells, the factors of a direct solve need about 1 kB * N^(4/3) for N
+        unknowns (``memory_estimate`` [bytes]); e.g. 4.6 GB for 1e5 and
+        100 GB for 1e6 unknowns. Accurate to about a factor of two: PARDISO
+        stays below it, SciPy's SuperLU can need twice as much at its peak.
+        Comparing it with the available memory is left to the user, who can
+        check it before any solve.
         """
         n_unknowns = len(self.free_E_idx)
         self.memory_estimate = MEMORY_PER_UNKNOWN_4_3 * n_unknowns ** (4 / 3)

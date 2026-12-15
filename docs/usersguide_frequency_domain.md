@@ -38,9 +38,11 @@ solver = SolverFrequencyDomain(grid,
 - The memory of a direct solve grows much faster than in time domain, about
   `1 kB * N**(4/3)` for `N` unknowns (roughly three per cell): 4.6 GB for
   100 000 and 100 GB for one million unknowns. The solver prints this
-  estimate (`solver.memory_estimate`, in bytes) before any solve; compare it
-  with the memory available to your machine or job, and start with coarser
-  meshes than in time domain.
+  estimate of the factor size (`solver.memory_estimate`, in bytes) before
+  any solve; compare it with the memory available to your machine or job,
+  and start with coarser meshes than in time domain. It is accurate to about
+  a factor of two: PARDISO stays below it, while SciPy's SuperLU can need
+  about twice as much at its peak, so use PARDISO for large problems.
 
 ## Faster linear solver (optional)
 
