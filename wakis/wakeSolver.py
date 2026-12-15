@@ -4,7 +4,6 @@
 # ########################################### #
 
 import glob
-import math
 import os
 import shutil
 import time
@@ -328,12 +327,15 @@ class WakeSolver:
 
     def calc_long_WP(self, Ezt=None, **kwargs):
         """
-        Obtain the wake potential from the pre-computed longitudinal Ez(z,t) field.
+        Calculate the longitudinal wake potential along one transverse line.
 
         Parameters
         ----------
+        Ezt : ndarray, optional
+            Longitudinal electric field [V/m] with shape (nz, nt), before
+            trimming. If omitted, read the center line from the saved Ez data.
         t : ndarray
-            Vector containing time values [s].
+            Uniformly spaced snapshot times [s], with at least three entries.
         z : ndarray, optional
             Full simulation-domain coordinates [m]. Their extrema define the
             beam's flight-time reference boundaries; they are not Ez positions.
@@ -343,14 +345,11 @@ class WakeSolver:
         dz : ndarray, optional
             Primal-edge lengths [m], one per zf sample, loaded from HDF5.
             These are integration weights, not dual-edge lengths.
-        sigmaz : float
-            Beam longitudinal sigma, to calculate injection time [m].
         q : float
-            Beam charge, to normalize wake potential.
-        ti : float, optional
-            Injection time needed to set the negative part of s vector and wakelength.
-        Ezt : ndarray, optional
-            Matrix (nz x nt) containing Ez(x_test, y_test, z, t).
+            Total beam charge [C].
+        ti : float
+            Injection time [s] used for the test-charge arrival time and the
+            wake distance grid.
         Ez_file : str, optional
             HDF5 file containing the Ez(x, y, z) field data for every timestep.
         **kwargs
@@ -358,112 +357,62 @@ class WakeSolver:
 
         Notes
         -----
+        Stores the wake distances in `self.s` [m] and the wake potential in
+        `self.WP` [V/pC]. If saving is enabled, writes `WP.txt`.
+
         If z is absent, the field monitor must cover the full longitudinal
         domain: its boundaries are inferred from the end midpoints and dz/2.
         Supply z explicitly for a monitor covering only part of the domain.
         For compatibility, if zf is absent, z is also used as the field positions.
         skip_cells trims zf, dz, and Ez together without moving the domain origin.
-        Ez is interpolated linearly in time between the two saved steps
-        bracketing the test-charge arrival at each zf[k].
+        Ez is interpolated linearly between snapshots. The final snapshot is
+        held for one time step, and arrivals outside this time range are skipped.
         """
         for key, val in kwargs.items():
             setattr(self, key, val)
 
-        # Read h5
-        if Ezt is not None:
-            self.Ezt = Ezt
-
-        elif self.Ez_hf is None:
+        if Ezt is None and self.Ez_hf is None:
             self.read_Ez()
 
-        # time variables
-        self.t = np.asarray(self.t, dtype=np.float64)
-        nt = len(self.t)
-        dt = self.t[2] - self.t[1]
-        ti = self.ti
+        s, dt, z_origin, z_slice = self._prepare_wake_integration()
+        self.log(f"Max simulated time = {round(self.t[-1] * 1e9, 4)} ns")
+        self.log(f"Wakelength = {round(self.wakelength, 3)} m")
 
-        # zf locates the saved Ez samples; z optionally describes the full
-        # simulation domain. Keep the legacy z-only input convention.
-        if self.zf is None:
-            self.zf = self.z
+        if Ezt is None:
+            self.log("Assembling Ez field...")
+            field_keys = self._field_keys()
+            shape = self.Ez_hf[field_keys[0]].shape
+            selection = z_slice
+            if len(shape) == 3:
+                nx, ny, _ = shape
+                selection = (nx // 2, ny // 2, z_slice)
 
-        # The beam's flight-time reference is the domain boundary, not the
-        # first retained field sample. Find boundaries before applying skip_cells.
-        if self.z is not None:
-            zmin = np.min(self.z)
-            zmax = np.max(self.z)
+            field_by_step = np.empty((len(field_keys), len(self.zf[z_slice])))
+            for step, key in enumerate(field_keys):
+                field_by_step[step] = self.Ez_hf[key][selection]
+            self.Ezt = field_by_step.T
         else:
-            # With full-domain midpoint data, recover the outer edge boundaries.
-            zmin = self.zf[0] - self.dz[0] / 2
-            zmax = self.zf[-1] + self.dz[-1] / 2
+            self.Ezt = np.asarray(Ezt, dtype=np.float64)[z_slice, : len(self.t)]
 
-        # Local z contains retained field positions from zf, not domain nodes.
-        # Apply the same slice to their primal-edge integration lengths.
-        if self.skip_cells != 0:
-            zz = slice(self.skip_cells, -self.skip_cells)
-        else:
-            zz = np.s_[:]
-        z = self.zf[zz]
-        dz = self.dz[zz]
-        nz = len(z)
+        if self.Ez_hf is not None:
+            self.Ez_hf.close()
+            self.Ez_hf = None
 
-        # Set Wake length and s
-        if self.wakelength is not None:
-            wakelength = self.wakelength
-        else:
-            wakelength = nt * dt * self.v - (zmax - zmin) - ti * self.v
-            self.wakelength = wakelength
-
-        s = np.arange(-self.ti * self.v, wakelength, dt * self.v)
-
-        self.log("Max simulated time = " + str(round(self.t[-1] * 1.0e9, 4)) + " ns")
-        self.log("Wakelength = " + str(round(wakelength, 3)) + "m")
-
-        # Initialize
-        WP = np.zeros_like(s)
-        keys = sorted(
-            k for k in self.Ez_hf.keys() if isinstance(k, str) and k.startswith("#")
-        )
-        nt = min(nt, len(keys))
-
-        # Assembly Ez field
-        self.log("Assembling Ez field...")
-        Ezt = np.zeros((nz, nt))  # Assembly Ez field
-        Ez = self.Ez_hf[keys[0]]
-
-        if len(Ez.shape) == 3:
-            for n in range(nt):
-                Ez = self.Ez_hf[keys[n]]
-                Ezt[:, n] = Ez[Ez.shape[0] // 2, Ez.shape[1] // 2, zz]
-
-        elif len(Ez.shape) == 1:
-            for n in range(nt):
-                Ezt[:, n] = self.Ez_hf[keys[n]][zz]
-        self.Ezt = Ezt
-
-        # Sample the moving test charge at ti + (z - zmin + s)/v.
-        # ts is measured from the first saved field time. Ez is stored at t[n]
-        # while the test charge passes z[k] between two stored steps; linear
-        # interpolation is second order in dt (nearest-earlier is O(dt)).
         self.log("Calculating longitudinal wake potential WP(s)...")
-        with tqdm(total=len(s) * len(z), desc="Wakefield post-processing") as pbar:
-            for n in range(len(s)):
-                for k in range(nz):
-                    ts = (z[k] + s[n]) / self.v - zmin / self.v - self.t[0] + ti
-                    x = ts / dt
-                    it = math.floor(x)
-                    if 0 <= it < nt - 1:
-                        w = x - it
-                        ez = (1.0 - w) * Ezt[k, it] + w * Ezt[k, it + 1]
-                        WP[n] = WP[n] + ez * dz[k]
-                    elif it == nt - 1:
-                        WP[n] = WP[n] + Ezt[k, it] * dz[k]
-                    pbar.update(1)
-
-        WP = WP / (self.q * 1e12)  # [V/pC]
-
         self.s = s
-        self.WP = WP
+
+        # The longitudinal path uses a one-point transverse stencil.
+        wake = self._integrate_Ez_window(
+            self.Ezt.T[:, :, None, None],
+            s,
+            dt,
+            z_origin,
+            z_slice,
+            window_start=0,
+            window_stop=self.Ezt.shape[1],
+        )
+        self.WP = wake[:, 0, 0]
+        self.WP /= self.q * 1e12
 
         if self.save:
             np.savetxt(
@@ -472,20 +421,16 @@ class WakeSolver:
                 header="   s [m]" + " " * 20 + "WP [V/pC]" + "\n" + "-" * 48,
             )
 
-        # Close h5 file
-        self.Ez_hf.close()
-        self.Ez_hf = None
-
     def calc_long_WP_3d(self, **kwargs):
         """
-        Obtain the 3D wake potential from the pre-computed Ez(x,y,z) field.
+        Calculate the longitudinal wake potential on a centered transverse stencil.
 
         Parameters
         ----------
         Ez_file : str, optional
             HDF5 file containing the Ez(x,y,z) field data for every timestep.
         t : ndarray
-            Vector containing time values [s].
+            Uniformly spaced snapshot times [s], with at least three entries.
         z : ndarray, optional
             Full simulation-domain coordinates [m]. Their extrema define the
             beam's flight-time reference boundaries; they are not Ez positions.
@@ -498,154 +443,118 @@ class WakeSolver:
         q : float
             Total beam charge in [C].
         n_transverse_cells : int, optional
-            Number of transverse cells used for the 3d calculation: 2*n+1.
+            Number of cells on each side of the center in both transverse
+            directions. The default of 1 gives a 3 by 3 stencil.
         **kwargs
             Additional parameters to set as attributes.
 
         Notes
         -----
+        Reads Ez snapshots in time windows and uses the same integration as
+        `calc_long_WP` at each stencil point. Stores the result in `self.WP_3d`
+        [V/pC] with axes (x, y, s), its center trace in `self.WP` [V/pC], and
+        the wake distances in `self.s` [m]. If saving is enabled, writes the
+        center trace to `WP.txt`.
+
         If z is absent, the field monitor must cover the full longitudinal
         domain: its boundaries are inferred from the end midpoints and dz/2.
         Supply z explicitly for a monitor covering only part of the domain.
         For compatibility, if zf is absent, z is also used as the field positions.
         skip_cells trims zf, dz, and Ez together without moving the domain origin.
-        Ez is interpolated linearly in time between the two saved steps
-        bracketing the test-charge arrival at each zf[k].
+        Ez is interpolated linearly between snapshots. The final snapshot is
+        held for one time step, and arrivals outside this time range are skipped.
         """
         for key, val in kwargs.items():
             setattr(self, key, val)
 
-        # Read h5
         if self.Ez_hf is None:
             self.read_Ez()
 
-        # time variables
-        self.t = np.asarray(self.t, dtype=np.float64)
-        nt = len(self.t)
-        dt = self.t[2] - self.t[1]
-        ti = self.ti
-
-        # zf locates the saved Ez samples; z optionally describes the full
-        # simulation domain. Keep the legacy z-only input convention.
-        if self.zf is None:
-            self.zf = self.z
-
-        # The beam's flight-time reference is the domain boundary, not the
-        # first retained field sample. Find boundaries before applying skip_cells.
-        if self.z is not None:
-            zmin = np.min(self.z)
-            zmax = np.max(self.z)
-        else:
-            # With full-domain midpoint data, recover the outer edge boundaries.
-            zmin = self.zf[0] - self.dz[0] / 2
-            zmax = self.zf[-1] + self.dz[-1] / 2
-
-        # Local z contains retained field positions from zf, not domain nodes.
-        # Apply the same slice to their primal-edge integration lengths.
-        if self.skip_cells != 0:
-            zz = slice(self.skip_cells, -self.skip_cells)
-        else:
-            zz = np.s_[:]
-        z = self.zf[zz]
-        dz = self.dz[zz]
-        nz = len(z)
-
-        # Set Wake length and s
-        if self.wakelength is not None:
-            wakelength = self.wakelength
-        else:
-            wakelength = nt * dt * self.v - (zmax - zmin) - ti * self.v
-            self.wakelength = wakelength
-
-        s = np.arange(-self.ti * self.v, wakelength, dt * self.v)
-
+        s, dt, z_origin, z_slice = self._prepare_wake_integration()
         if self.verbose > 1:
-            self.log(
-                f"    * Max simulated time = {np.max(self.t)} s",
-                level=2,
-            )
-            self.log(
-                f"    * Wakelength = {wakelength} m",
-                level=2,
-            )
+            self.log(f"    * Max simulated time = {np.max(self.t)} s", level=2)
+            self.log(f"    * Wakelength = {self.wakelength} m", level=2)
 
-        # field subvolume in No.cells for x, y
-        i0, j0 = self.n_transverse_cells, self.n_transverse_cells
-        WP_3d = np.zeros((i0 * 2 + 1, j0 * 2 + 1, len(s)))
-        Ezt = np.zeros((nz, nt))
-        keys = sorted(
-            k for k in self.Ez_hf.keys() if isinstance(k, str) and k.startswith("#")
-        )
-        nt = min(nt, len(keys))
-
+        start_time = time.time()
         self.log("Calculating longitudinal wake potential WP(s)")
-        with tqdm(
-            total=len(s) * (i0 * 2 + 1) * (j0 * 2 + 1), desc="Wakefield post-processing"
-        ) as pbar:
-            for i in range(-i0, i0 + 1, 1):
-                for j in range(-j0, j0 + 1, 1):
-                    # Each transverse point needs its own accumulator; reusing
-                    # it leaks the previous point's wake into WP_3d
-                    WP = np.zeros_like(s)
 
-                    # Assembly Ez field
-                    for n in range(nt):
-                        Ez = self.Ez_hf[keys[n]]
-                        Ezt[:, n] = Ez[Ez.shape[0] // 2 + i, Ez.shape[1] // 2 + j, zz]
+        field_keys = self._field_keys()
+        nx, ny, _ = self.Ez_hf[field_keys[0]].shape
+        center = self.n_transverse_cells
+        width = 2 * center + 1
+        if width > min(nx, ny):
+            raise ValueError("The saved Ez monitor is smaller than the wake stencil.")
 
-                    # Follow the test charge from zmin (+z) or zmax (-z).
-                    # ts is relative to the first saved field time. Ez is stored
-                    # at t[n] while the test charge passes z[k] between stored
-                    # steps; linear interpolation is second order in dt.
-                    if self.counter_moving:
-                        for n in range(len(s)):
-                            for k in range(nz):
-                                ts = (
-                                    (z[-k - 1] - s[n]) / (-1 * self.v)
-                                    - zmax / (-1 * self.v)
-                                    - self.t[0]
-                                    + ti
-                                )
-                                x = ts / dt
-                                it = math.floor(x)
-                                if 0 <= it < nt - 1:
-                                    w = x - it
-                                    ez = (1.0 - w) * Ezt[-k - 1, it] + w * Ezt[
-                                        -k - 1, it + 1
-                                    ]
-                                    WP[n] = WP[n] + ez * (-1 * dz[-k - 1])
-                                elif it == nt - 1:
-                                    WP[n] = WP[n] + Ezt[-k - 1, it] * (-1 * dz[-k - 1])
-                            pbar.update(1)
+        wake = np.zeros((len(s), width, width))
+        z = self.zf[z_slice]
+        if len(z) and len(s):
+            x_slice = slice(nx // 2 - center, nx // 2 + center + 1)
+            y_slice = slice(ny // 2 - center, ny // 2 + center + 1)
+            selection = (x_slice, y_slice, z_slice)
 
-                    else:
-                        for n in range(len(s)):
-                            for k in range(nz):
-                                ts = (
-                                    (z[k] + s[n]) / self.v
-                                    - zmin / self.v
-                                    - self.t[0]
-                                    + ti
-                                )
-                                x = ts / dt
-                                it = math.floor(x)
-                                if 0 <= it < nt - 1:
-                                    w = x - it
-                                    ez = (1.0 - w) * Ezt[k, it] + w * Ezt[k, it + 1]
-                                    WP[n] = WP[n] + ez * dz[k]
-                                elif it == nt - 1:
-                                    WP[n] = WP[n] + Ezt[k, it] * dz[k]
+            # Buffering method: load one window of Ez at a time to speedup calculations
+            # Aim to keep about 64 MiB of Ez in memory, including one extra snapshot
+            snapshot_bytes = len(z) * width**2 * np.dtype(np.float64).itemsize
+            steps_per_window = max(1, (64 * 1024**2) // snapshot_bytes - 1)
+            Ez_buffer = np.empty(
+                (min(len(field_keys), steps_per_window + 1), len(z), width, width)
+            )
 
-                            pbar.update(1)
+            # Arrival window for each wake sample across the retained z path
+            direction = -1 if self.counter_moving else 1
+            velocity = direction * self.v
+            z_entry, z_exit = z.min(), z.max()
+            if self.counter_moving:
+                z_entry, z_exit = z_exit, z_entry
+            nt_at_entry = (
+                (z_entry + direction * s) / velocity
+                - z_origin / velocity
+                - self.t[0]
+                + self.ti
+            ) / dt
+            nt_at_exit = (
+                (z_exit + direction * s) / velocity
+                - z_origin / velocity
+                - self.t[0]
+                + self.ti
+            ) / dt
 
-                    WP = WP / (self.q * 1e12)  # [V/pC]
-                    WP_3d[i0 + i, j0 + j, :] = WP
+            Ez_buffer[0] = self.Ez_hf[field_keys[0]][selection].transpose(2, 0, 1)
+
+            for window_start in range(0, len(field_keys), steps_per_window):
+                # We already have the first Ez entry. Read through the start of the next window
+                window_stop = min(window_start + steps_per_window, len(field_keys))
+                keys_to_load = field_keys[window_start + 1 : window_stop + 1]
+                for offset, key in enumerate(keys_to_load, start=1):
+                    Ez_buffer[offset] = self.Ez_hf[key][selection].transpose(2, 0, 1)
+
+                # Integrate wake distances that overlap this time window
+                time_window = slice(
+                    nt_at_exit.searchsorted(window_start),
+                    nt_at_entry.searchsorted(window_stop),
+                )
+                wake[time_window] += self._integrate_Ez_window(
+                    Ez_buffer[: len(keys_to_load) + 1],
+                    s[time_window],
+                    dt,
+                    z_origin,
+                    z_slice,
+                    window_start=window_start,
+                    window_stop=window_stop,
+                )
+
+                # Update the first Ez buffer entry with the last one
+                if window_stop < len(field_keys):
+                    Ez_buffer[0] = Ez_buffer[len(keys_to_load)]
+
+        self.Ez_hf.close()
+        self.Ez_hf = None
+        wake /= self.q * 1e12
 
         self.s = s
-        self.WP = WP_3d[i0, j0, :]
-        self.WP_3d = WP_3d
-
-        self.log(f"    * Elapsed time {pbar.format_dict['elapsed']} s", level=2)
+        self.WP = wake[:, center, center]
+        self.WP_3d = wake.transpose(1, 2, 0)
+        self.log(f"    * Elapsed time {time.time() - start_time} s", level=2)
 
         if self.save:
             np.savetxt(
@@ -654,9 +563,99 @@ class WakeSolver:
                 header="   s [m]" + " " * 20 + "WP [V/pC]" + "\n" + "-" * 48,
             )
 
-        # Close h5 file
-        self.Ez_hf.close()
-        self.Ez_hf = None
+    def _field_keys(self):
+        """Return the Ez snapshots in time order, limited to the saved times."""
+        return sorted(
+            (key for key in self.Ez_hf if key.startswith("#")),
+            key=lambda key: int(key[1:]),
+        )[: len(self.t)]
+
+    def _prepare_wake_integration(self):
+        """Return wake distances, time step, trajectory origin, and retained z slice."""
+        self.t = np.asarray(self.t, dtype=np.float64)
+        dt = self.t[2] - self.t[1]
+        if self.zf is None:
+            self.zf = self.z
+
+        # Find the z origin from the full domain before trimming Ez
+        if self.z is not None:
+            zmin, zmax = np.min(self.z), np.max(self.z)
+        else:
+            zmin = self.zf[0] - self.dz[0] / 2
+            zmax = self.zf[-1] + self.dz[-1] / 2
+
+        # Leave out skip_cells cells at each end of the monitor
+        z_slice = slice(self.skip_cells, -self.skip_cells if self.skip_cells else None)
+        if self.wakelength is None:
+            self.wakelength = (
+                len(self.t) * dt * self.v - (zmax - zmin) - self.ti * self.v
+            )
+        s = np.arange(-self.ti * self.v, self.wakelength, dt * self.v)
+        z_origin = zmax if self.counter_moving else zmin
+        return s, dt, z_origin, z_slice
+
+    def _integrate_Ez_window(
+        self,
+        Ez_buffer,
+        s,
+        dt,
+        z_origin,
+        z_slice,
+        *,
+        window_start,
+        window_stop,
+    ):
+        """Integrate buffered Ez(t, z, x, y) for arrivals in this time window.
+
+        The window covers steps in [window_start, window_stop). The buffer may
+        include the snapshot at window_stop for interpolation. Return the
+        contribution before charge normalization, in V with axes (s, x, y).
+        """
+
+        z = self.zf[z_slice]
+        dz = self.dz[z_slice]
+        direction = -1 if self.counter_moving else 1
+        velocity = direction * self.v
+
+        if self.counter_moving:
+            z = z[::-1]
+            dz = -dz[::-1]
+            Ez_buffer = Ez_buffer[:, ::-1]
+
+        nt, nz, nx, ny = Ez_buffer.shape
+        wake = np.zeros((len(s), nx, ny))
+
+        # Same buffering strategy as for Wp_3d
+        # Process fewer wake samples at once when the monitor has more cells
+        block_size = max(1, min(256, 2**18 // max(1, nz * nx * ny)))
+
+        for start in range(0, len(s), block_size):
+            block = slice(start, start + block_size)
+            arrival_step = (
+                (z + direction * s[block, None]) / velocity
+                - z_origin / velocity
+                - self.t[0]
+                + self.ti
+            ) / dt
+
+            in_window = (window_start <= arrival_step) & (arrival_step < window_stop)
+            s_index, z_index = np.nonzero(in_window)
+
+            # Start with the last snapshot saved by the time the charge arrives
+            step = arrival_step[s_index, z_index] - window_start
+            it = step.astype(np.intp)
+            Ez = Ez_buffer[it, z_index]
+
+            # Use the next Ez to interpolate if one is available
+            interpolate = it < nt - 1
+            weight = (step[interpolate] - it[interpolate])[:, None, None]
+            Ez_next = Ez_buffer[it[interpolate] + 1, z_index[interpolate]]
+            Ez[interpolate] = (1.0 - weight) * Ez[interpolate] + weight * Ez_next
+
+            # Several z samples can contribute to the same wake index.
+            np.add.at(wake[block], s_index, Ez * dz[z_index, None, None])
+
+        return wake
 
     def calc_trans_WP(self, **kwargs):
         """
@@ -666,42 +665,46 @@ class WakeSolver:
         Parameters
         ----------
         WP_3d : ndarray
-            Longitudinal wake potential in 3d WP(x,y,s).
+            Longitudinal wake potential [V/pC] with axes (x, y, s).
         s : ndarray
-            Wakelength vector s=c*t-z.
-        dx : float
-            Ez field mesh step in transverse plane, x-dir [m].
-        dy : float
-            Ez field mesh step in transverse plane, y-dir [m].
-        x : ndarray, optional
-            Vector containing x-coordinates [m].
-        y : ndarray, optional
-            Vector containing y-coordinates [m].
+            Uniformly spaced wake distances [m], with at least three entries.
+        xf, yf : ndarray
+            Transverse coordinates [m] of the stencil points.
         n_transverse_cells : int, optional
-            Number of transverse cells used for the 3d calculation: 2*n+1.
+            Number of stencil cells on each side of the center. At least one
+            neighbor on each side is needed to compute the gradient.
         **kwargs
             Additional parameters to set as attributes.
+
+        Notes
+        -----
+        Uses the three central points along each transverse axis, including
+        on nonuniform grids. Stores `self.WPx` and `self.WPy` in V/pC. If
+        saving is enabled, writes `WPx.txt` and `WPy.txt`.
         """
         for key, val in kwargs.items():
             setattr(self, key, val)
 
         t0 = time.time()
         ds = self.s[2] - self.s[1]
-        i0, j0 = self.n_transverse_cells, self.n_transverse_cells
-
         self.log("Calculating transverse wake potential WPx, WPy...")
-        # Integral of the wake potential over s, excluding the current sample
-        int_WP = np.zeros_like(self.WP_3d)
-        int_WP[:, :, 1:] = np.cumsum(self.WP_3d[:, :, :-1], axis=-1) * ds
+        # Only the central lines enter the gradient, including the center
+        # trace when the transverse spacing is nonuniform.
+        center = self.n_transverse_cells
+        neighbors = slice(center - 1, center + 2)
+        x_traces = self.WP_3d[neighbors, center]
+        y_traces = self.WP_3d[center, neighbors]
 
-        # Gradient on the integration path (second order also for non-uniform grids)
-        wx = self._central_diff_weights(self.xf[i0 - 1 : i0 + 2])
-        wy = self._central_diff_weights(self.yf[j0 - 1 : j0 + 2])
-        WPx = -np.tensordot(wx, int_WP[i0 - 1 : i0 + 2, j0, :], axes=1)
-        WPy = -np.tensordot(wy, int_WP[i0, j0 - 1 : j0 + 2, :], axes=1)
-
-        self.WPx = WPx
-        self.WPy = WPy
+        # The cumulative integral excludes the current wake sample.
+        integrated = np.zeros_like(x_traces, order="C")
+        integrated[:, 1:] = np.cumsum(x_traces[:, :-1], axis=-1) * ds
+        self.WPx = -np.tensordot(
+            self._central_diff_weights(self.xf[neighbors]), integrated, axes=1
+        )
+        integrated[:, 1:] = np.cumsum(y_traces[:, :-1], axis=-1) * ds
+        self.WPy = -np.tensordot(
+            self._central_diff_weights(self.yf[neighbors]), integrated, axes=1
+        )
 
         self.log(f"    * Elapsed time {time.time() - t0} s", level=2)
 
