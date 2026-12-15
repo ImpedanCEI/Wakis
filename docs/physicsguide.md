@@ -770,7 +770,8 @@ its use is described in the {ref}`User's guide <frequency-domain-usersguide>`.
 The time-domain solver advances the Maxwell Grid Equations (2a)–(2b)
 (section *Maxwell Grid Equations*) step by
 step. The frequency-domain solver solves the same discrete equations for a
-time-harmonic excitation, one linear system per frequency. It uses the curl
+time-harmonic excitation, one linear system per frequency (for FIT in the time
+and frequency domain, see [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103)). It uses the curl
 matrix, the metric and the material matrices assembled by `Solver`, the
 base shared with the time-domain solver `SolverTD`, so
 it works with any geometry mode of the grid: a different geometry mode only
@@ -814,7 +815,7 @@ $$
 
 summed over all physical $E_z$ edges. This has the sign convention of the time-domain impedance (section *From Wake to Impedance*); notebook `005_Frequency-domain-solver.ipynb` compares both. The beam line must not cross a perfect conductor.
 
-The transverse impedance follows from the Panofsky–Wenzel theorem [Panofsky and Wenzel (1956)](https://doi.org/10.1063/1.1715427), as in time domain (`WakeSolver.calc_trans_WP`). There, $\mathbf W_\perp(s) = -\nabla_\perp\int_{-\infty}^{s} W_\parallel\,ds'$ and $Z_\perp = j\,\widetilde W_\perp/(v\widetilde\lambda)$, $Z_\parallel = -\widetilde W_\parallel/(v\widetilde\lambda)$; the integral over $s$ is a division by $jk$ in the frequency domain, so
+The transverse impedance follows from the Panofsky–Wenzel theorem (e.g. A. W. Chao, *Physics of Collective Beam Instabilities in High Energy Accelerators*, Wiley, 1993), as in time domain (`WakeSolver.calc_trans_WP`). There, $\mathbf W_\perp(s) = -\nabla_\perp\int_{-\infty}^{s} W_\parallel\,ds'$ and $Z_\perp = j\,\widetilde W_\perp/(v\widetilde\lambda)$, $Z_\parallel = -\widetilde W_\parallel/(v\widetilde\lambda)$; the integral over $s$ is a division by $jk$ in the frequency domain, so
 
 $$
 Z_{x,y}(\omega) = \frac{v}{\omega}\,\frac{\partial Z_\parallel}{\partial x_\text{test},\,\partial y_\text{test}},
@@ -840,7 +841,7 @@ $$
 
 with $S_n$ on the source line and $T_n$ on the test line; it is independent of the eigenvector normalization. Near a resonance, the impedance of the direct solve approaches the modal term of that mode. The transverse impedance of the modes follows from $T_n$ on the neighbouring $E_z$ lines, as for the direct solve.
 
-**Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as $N^{4/3}$ with a nested-dissection ordering: separators of $N^{2/3}$ unknowns leave dense blocks of $N^{4/3}$ entries. Nested dissection was introduced for 2D grids by [George (1973)](https://doi.org/10.1137/0710032); the $N^{4/3}$ bound in 3D follows from [Lipton, Rose and Tarjan (1979)](https://doi.org/10.1137/0716027). Wakis estimates the size of the factors as about $1\,\text{kB}\cdot N^{4/3}$ (`memory_estimate`, calibrated on cavities up to $7\times10^4$ unknowns), e.g. 4.6 GB for $10^5$ and 100 GB for $10^6$ unknowns. It is accurate to about a factor of two: on the cavity of notebook `005` ($3.3\times10^4$ unknowns, estimate 1.06 GB), PARDISO needed 0.65 GB at its peak; SciPy's SuperLU stored 0.95 GB of factors but needed about 1.8 GB at its peak, and its ordering is not a nested dissection, so its memory grows faster with $N$. By default, SciPy's SuperLU [Li (2005)](https://doi.org/10.1145/1089014.1089017) is used. If the package `pypardiso` is installed, Intel MKL PARDISO [Schenk and Gärtner (2004)](https://doi.org/10.1016/j.future.2003.07.011), a multithreaded solver with nested-dissection ordering, is used instead; on a 27 000-unknown cavity it was more than ten times faster. Since `pypardiso` takes real matrices, the complex system is solved in its equivalent real form of twice the size.
+**Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as about $N^{4/3}$ with a nested-dissection ordering: separators of $N^{2/3}$ unknowns leave dense blocks of $N^{4/3}$ entries. Wakis estimates the size of the factors as about $1\,\text{kB}\cdot N^{4/3}$ (`memory_estimate`, calibrated on cavities up to $7\times10^4$ unknowns), e.g. 4.6 GB for $10^5$ and 100 GB for $10^6$ unknowns. It is accurate to about a factor of two: on the cavity of notebook `005` ($3.3\times10^4$ unknowns, estimate 1.06 GB), PARDISO needed 0.65 GB at its peak; SciPy's SuperLU stored 0.95 GB of factors but needed about 1.8 GB at its peak, and its ordering is not a nested dissection, so its memory grows faster with $N$. By default, SciPy's SuperLU is used. If the package `pypardiso` is installed, Intel MKL PARDISO, a multithreaded solver with nested-dissection ordering, is used instead; on a 27 000-unknown cavity it was more than ten times faster. Since `pypardiso` takes real matrices, the complex system is solved in its equivalent real form of twice the size.
 
 **Limits.**
 - Boundary conditions: PEC, PMC and periodic. Absorbing boundaries (ABC, PML, CPML) are not supported yet, so open structures are closed by these walls.

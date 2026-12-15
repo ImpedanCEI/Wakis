@@ -18,7 +18,7 @@ except ImportError:
     PyPardisoSolver = None
 
 # Size of the factors of a 3D FIT system with N unknowns, alpha * N^(4/3)
-# bytes (nested-dissection scaling, Lipton, Rose and Tarjan 1979). Calibrated
+# bytes (nested-dissection scaling). Calibrated
 # on boxes and cavities up to 7e4 unknowns: PARDISO 0.6-0.7 kB, SciPy's
 # SuperLU 0.5-1.1 kB (growing with N, no nested-dissection ordering). The
 # peak of SuperLU is about twice its factors.
