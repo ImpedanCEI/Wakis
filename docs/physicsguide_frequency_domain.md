@@ -51,6 +51,14 @@ $$
 
 summed over all physical $E_z$ edges. This has the sign convention of the time-domain impedance (section *From Wake to Impedance* of the [Physics guide](physicsguide.md)); notebook `005_Frequency-domain-solver.ipynb` compares both. The beam line must not cross a perfect conductor.
 
+The transverse impedance follows from the Panofsky–Wenzel theorem [Panofsky and Wenzel (1956)](https://doi.org/10.1063/1.1715427), as in time domain (`WakeSolver.calc_trans_WP`). There, $\mathbf W_\perp(s) = -\nabla_\perp\int_{-\infty}^{s} W_\parallel\,ds'$ and $Z_\perp = j\,\widetilde W_\perp/(v\widetilde\lambda)$, $Z_\parallel = -\widetilde W_\parallel/(v\widetilde\lambda)$; the integral over $s$ is a division by $jk$ in the frequency domain, so
+
+$$
+Z_{x,y}(\omega) = \frac{v}{\omega}\,\frac{\partial Z_\parallel}{\partial x_\text{test},\,\partial y_\text{test}},
+$$
+
+with the derivative taken by the same 3-point weights as in time domain, over $Z_\parallel$ on the $E_z$ lines next to the test position. These come from the same solve, so the transverse impedance needs no extra solves. As in time domain, $Z_{x,y}$ [Ω] are not divided by the beam offset.
+
 **Eigenmodes.** Without losses, the source-free system is the generalized eigenvalue problem
 
 $$
@@ -67,7 +75,7 @@ T_n = \sum_k e_{n,z,k}\, e^{+jkz_k},\quad
 C_n = \mathbf{e}_n^H\mathbf{M}_\varepsilon\mathbf{e}_n,
 $$
 
-with $S_n$ on the source line and $T_n$ on the test line; it is independent of the eigenvector normalization. Near a resonance, the impedance of the direct solve approaches the modal term of that mode.
+with $S_n$ on the source line and $T_n$ on the test line; it is independent of the eigenvector normalization. Near a resonance, the impedance of the direct solve approaches the modal term of that mode. The transverse impedance of the modes follows from $T_n$ on the neighbouring $E_z$ lines, as for the direct solve.
 
 **Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as $N^{4/3}$ with a nested-dissection ordering [George (1973)](https://doi.org/10.1137/0710032). Wakis estimates it as about $1\,\text{kB}\cdot N^{4/3}$ (`memory_estimate`, calibrated on cavities up to $7\times10^4$ unknowns), e.g. 4.6 GB for $10^5$ and 100 GB for $10^6$ unknowns. By default, SciPy's SuperLU [Li (2005)](https://doi.org/10.1145/1089014.1089017) is used. If the package `pypardiso` is installed, Intel MKL PARDISO [Schenk and Gärtner (2004)](https://doi.org/10.1016/j.future.2003.07.011), a multithreaded solver with nested-dissection ordering, is used instead; on a 27 000-unknown cavity it was more than ten times faster. Since `pypardiso` takes real matrices, the complex system is solved in its equivalent real form of twice the size.
 

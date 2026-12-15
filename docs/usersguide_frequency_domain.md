@@ -57,31 +57,40 @@ SciPy, `use_pardiso=True` requires PARDISO.
 
 ## Beam-coupling impedance
 
-The longitudinal impedance is computed directly at the requested
-frequencies. A `WakeSolver` provides the beam velocity and the source and
-test positions:
+The longitudinal and transverse impedances are computed directly at the
+requested frequencies. A `WakeSolver` provides the beam velocity and the
+source and test positions:
 
 ```python
 import numpy as np
 
 wake = WakeSolver(beta=1.0, xsource=0.0, ysource=0.0, xtest=0.0, ytest=0.0)
 frequencies = np.linspace(0.1e9, 2e9, 200)
-f, Z = solver.impedance_sweep(frequencies, wake=wake)
+f, Z, Zx, Zy = solver.impedance_sweep(frequencies, wake=wake)
 ```
 
-`Z` is complex [Ω], with the same sign convention as the time-domain
-impedance `wake.Z`; it is also stored in `solver.Z_long` and `wake.Z`. The
-beam line must not cross a perfect conductor. With `verbose`, a progress bar
-is shown.
+`Z`, `Zx` and `Zy` are complex [Ω], with the same sign conventions as the
+time-domain `wake.Z`, `wake.Zx` and `wake.Zy`, and are also stored there
+(and in `solver.Z_long`, `solver.Zx`, `solver.Zy`). As in time domain, the
+transverse impedances follow from the Panofsky–Wenzel theorem, from the
+longitudinal impedance on the Ez grid lines next to the test position, and
+are not divided by the beam offset: for a dipolar impedance, displace the
+source and divide by its offset. They need no extra solves, but the test
+position needs a grid line on each side in x and y. As in time domain,
+`wake.skip_cells` trims the integration path of the test particle at both
+ends; the beam still drives the whole line. The beam line must not
+cross a perfect conductor. With `verbose`, a progress bar is shown.
 
 To look at the fields, pass a `FieldMonitor`; its frequencies are solved in
-addition and the complex E field [V/m] is stored as for a time-domain DFT:
+addition and the complex E field [V/m] of a 1 A beam-current harmonic is
+stored as for a time-domain DFT (scale it with the beam-current spectrum):
 
 ```python
 from wakis.field_monitors import FieldMonitor
 
 monitor = FieldMonitor(frequencies=[1.2e9])
-f, Z = solver.impedance_sweep(frequencies, wake=wake, field_monitor=monitor)
+f, Z, Zx, Zy = solver.impedance_sweep(frequencies, wake=wake,
+                                      field_monitor=monitor)
 Ez = monitor.get_components()['Ez'][0]  # shape (Nx, Ny, Nz)
 ```
 
@@ -107,11 +116,12 @@ fields = solver.eigenmode_fields(modes)
 Ez_first_mode = fields['Ez'][0]  # shape (Nx, Ny, Nz)
 ```
 
-The impedance of a set of modes follows from the modal expansion:
+The longitudinal and transverse impedances of a set of modes follow from
+the modal expansion:
 
 ```python
 keep = np.isfinite(frequencies) & (frequencies > 0)
-Z_total, Z_modes = solver.eigenmode_longitudinal_impedance(
+Z, Zx, Zy = solver.eigenmode_impedance(
     f, frequencies[keep], modes[:, keep], wake=wake)
 ```
 
