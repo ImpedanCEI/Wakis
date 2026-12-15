@@ -219,13 +219,21 @@ class Beam:
                 xp.asfortranarray(low_hx),
                 xp.asfortranarray(low_hy),
             ),
-            "delta": (
+            "delta": None,
+        }
+        # A blend is only needed when the entrance and exit templates differ.
+        if not (
+            np.array_equal(low_ex, high_ex)
+            and np.array_equal(low_ey, high_ey)
+            and np.array_equal(low_hx, high_hx)
+            and np.array_equal(low_hy, high_hy)
+        ):
+            self._dispersion_templates["delta"] = (
                 xp.asfortranarray(high_ex - low_ex),
                 xp.asfortranarray(high_ey - low_ey),
                 xp.asfortranarray(high_hx - low_hx),
                 xp.asfortranarray(high_hy - low_hy),
-            ),
-        }
+            )
 
         # Set the correction bounds on the staggered grid.
         self.h_start = self.j_start
@@ -264,17 +272,17 @@ class Beam:
         """Replace the beam profile's axial difference with its time difference."""
 
         # Sample the bunch at the staggered electric and magnetic field times.
-        electric_now = self._compute_longitudinal_profile(
+        profile_primal_t = self._compute_longitudinal_profile(
             solver.z,
             t,
             self.zmin,
         )
-        magnetic_before = self._compute_longitudinal_profile(
+        profile_dual_t_minus_half = self._compute_longitudinal_profile(
             solver.tz[self.h_start + 1 : self.h_stop + 1],
             t - 0.5 * self.dt,
             self.zmin,
         )
-        electric_after = self._compute_longitudinal_profile(
+        profile_primal_t_plus_dt = self._compute_longitudinal_profile(
             solver.z[self.e_start : self.e_stop],
             t + self.dt,
             self.zmin,
@@ -284,10 +292,10 @@ class Beam:
         # Calculate the electric space-time correction.
         electric_space = (
             self.e_norm
-            * np.diff(electric_now)[self.h_start : self.h_stop]
+            * np.diff(profile_primal_t)[self.h_start : self.h_stop]
         )
         electric_time = (
-            self.e_norm * magnetic_before
+            self.e_norm * profile_dual_t_minus_half
             - current_profile[self.h_start : self.h_stop]
         ) * (
             solver.dz[self.h_start : self.h_stop]
@@ -298,46 +306,51 @@ class Beam:
         # Calculate the magnetic space-time correction.
         magnetic_space = np.diff(current_profile[self.e_start - 1 : self.e_stop])
         magnetic_time = (
-            electric_now[self.e_start : self.e_stop]
-            - electric_after
+            profile_primal_t[self.e_start : self.e_stop]
+            - profile_primal_t_plus_dt
         ) * self.h_norm
         magnetic_correction = magnetic_time - magnetic_space
         # fmt: on
 
         # Weight the electric profile before transferring it to the solver backend.
         xp = solver.E_trans.xp
-        weighted_electric_correction = xp.asarray(
-            electric_correction * self._dispersion_h_weight,
-            dtype=solver.dtype,
-        )
+        delta = self._dispersion_templates["delta"]
+        if delta is not None:
+            weighted_electric_correction = xp.asarray(
+                electric_correction * self._dispersion_h_weight,
+                dtype=solver.dtype,
+            )
         electric_correction = xp.asarray(electric_correction, dtype=solver.dtype)
         entrance_x, entrance_y, _, _ = self._dispersion_templates["low"]
-        change_x, change_y, _, _ = self._dispersion_templates["delta"]
         electric_x = solver.E_trans.to_matrix("x")[:, :, self.h_start : self.h_stop]
         electric_y = solver.E_trans.to_matrix("y")[:, :, self.h_start : self.h_stop]
 
         # 1D z correction to 3D x,y,z correction
         xp.multiply(entrance_x[:, :, None], electric_correction, out=electric_x)
-        electric_x += change_x[:, :, None] * weighted_electric_correction
         xp.multiply(entrance_y[:, :, None], electric_correction, out=electric_y)
-        electric_y += change_y[:, :, None] * weighted_electric_correction
+        if delta is not None:
+            change_x, change_y, _, _ = delta
+            electric_x += change_x[:, :, None] * weighted_electric_correction
+            electric_y += change_y[:, :, None] * weighted_electric_correction
 
         # Weight the magnetic profile before transferring it to the solver backend.
-        weighted_magnetic_correction = xp.asarray(
-            magnetic_correction * self._dispersion_e_weight,
-            dtype=solver.dtype,
-        )
+        if delta is not None:
+            weighted_magnetic_correction = xp.asarray(
+                magnetic_correction * self._dispersion_e_weight,
+                dtype=solver.dtype,
+            )
         magnetic_correction = xp.asarray(magnetic_correction, dtype=solver.dtype)
         _, _, entrance_x, entrance_y = self._dispersion_templates["low"]
-        _, _, change_x, change_y = self._dispersion_templates["delta"]
         magnetic_x = solver.H_trans.to_matrix("x")[:, :, self.e_start : self.e_stop]
         magnetic_y = solver.H_trans.to_matrix("y")[:, :, self.e_start : self.e_stop]
 
         # 1D z correction to 3D x,y,z correction
         xp.multiply(entrance_x[:, :, None], magnetic_correction, out=magnetic_x)
-        magnetic_x += change_x[:, :, None] * weighted_magnetic_correction
         xp.multiply(entrance_y[:, :, None], magnetic_correction, out=magnetic_y)
-        magnetic_y += change_y[:, :, None] * weighted_magnetic_correction
+        if delta is not None:
+            _, _, change_x, change_y = delta
+            magnetic_x += change_x[:, :, None] * weighted_magnetic_correction
+            magnetic_y += change_y[:, :, None] * weighted_magnetic_correction
 
     def _update_direct(self, solver, profile):
         """Update the longitudinal current over the complete local domain."""
