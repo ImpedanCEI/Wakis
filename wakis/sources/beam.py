@@ -208,22 +208,22 @@ class Beam:
                 root=solver.size - 1,
             )
 
-        # Store the entrance fields and their difference from the exit fields.
+        # Match the field buffers' memory order for the per-step broadcasts.
         xp = solver.E_trans.xp
         low_ex, low_ey, low_hx, low_hy = self._tfsf_field_templates.get("low")
         high_ex, high_ey, high_hx, high_hy = self._tfsf_field_templates.get("high")
         self._dispersion_templates = {
             "low": (
-                xp.asarray(low_ex),
-                xp.asarray(low_ey),
-                xp.asarray(low_hx),
-                xp.asarray(low_hy),
+                xp.asfortranarray(low_ex),
+                xp.asfortranarray(low_ey),
+                xp.asfortranarray(low_hx),
+                xp.asfortranarray(low_hy),
             ),
             "delta": (
-                xp.asarray(high_ex - low_ex),
-                xp.asarray(high_ey - low_ey),
-                xp.asarray(high_hx - low_hx),
-                xp.asarray(high_hy - low_hy),
+                xp.asfortranarray(high_ex - low_ex),
+                xp.asfortranarray(high_ey - low_ey),
+                xp.asfortranarray(high_hx - low_hx),
+                xp.asfortranarray(high_hy - low_hy),
             ),
         }
 
