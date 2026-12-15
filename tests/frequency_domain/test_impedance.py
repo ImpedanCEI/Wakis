@@ -6,9 +6,8 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from wakis import GridFIT3D, WakeSolver
+from wakis import GridFIT3D, SolverFrequencyDomain, WakeSolver
 from wakis.field_monitors import FieldMonitor
-from wakis.solverFIT3D_frequency_domain import SolverFIT3DFrequencyDomain
 
 
 def test_beam_position():
@@ -19,7 +18,7 @@ def test_beam_position():
     """
     # Nx, Ny, Nz count primal nodes: 8 x 8 x 6 cells.
     grid = GridFIT3D(-1.0, 1.0, -1.0, 1.0, 0.0, 1.0, 9, 9, 7, verbose=0)
-    solver = SolverFIT3DFrequencyDomain(
+    solver = SolverFrequencyDomain(
         grid,
         bc_low=["pec"] * 3,
         bc_high=["pec"] * 3,
@@ -83,7 +82,7 @@ def test_impedance_near_resonance(use_pardiso):
     """
     a, b, length = 0.1, 0.08, 0.05
     grid = GridFIT3D(0, a, 0, b, 0, length, 11, 9, 6, verbose=0)
-    solver = SolverFIT3DFrequencyDomain(
+    solver = SolverFrequencyDomain(
         grid,
         bc_low=["pec"] * 3,
         bc_high=["pec"] * 3,

@@ -26,7 +26,7 @@ class RoutinesFrequencyDomainMixin:
             self.wake = wake
         if self.wake is None:
             raise AttributeError(
-                "No WakeSolver given to SolverFIT3DFrequencyDomain (wake=...)."
+                "No WakeSolver given to SolverFrequencyDomain (wake=...)."
             )
         if self.wake.beta <= 0.0:
             raise ValueError("wake.beta must be greater than zero.")
@@ -172,7 +172,7 @@ class RoutinesFrequencyDomainMixin:
         """
         Longitudinal impedance from lossless eigenmodes (modal expansion).
 
-        With the eigenpairs SL e_n = omega_n^2 Meps e_n of
+        With the eigenpairs tCMnuC e_n = omega_n^2 Meps e_n of
         ``solve_eigenmodes``, the beam of ``impedance_sweep`` excites each
         mode with the overlap S_n = sum conj(e_n,z) exp(-j k z) on the source
         line and is seen with T_n = sum e_n,z exp(+j k z) on the test line:

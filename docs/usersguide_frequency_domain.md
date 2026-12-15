@@ -4,8 +4,8 @@ This page extends the [User's guide](usersguide.md) with the frequency-domain
 solver. The method and its limits are described in the
 [frequency-domain physics guide](physicsguide_frequency_domain.md).
 
-`SolverFIT3DFrequencyDomain` solves the same discrete Maxwell equations as
-`SolverFIT3D`, but for one frequency at a time: one sparse linear system per
+`SolverFrequencyDomain` solves the same discrete Maxwell equations as
+`SolverTD`, but for one frequency at a time: one sparse linear system per
 frequency instead of time stepping. It is useful for
 
 - the impedance at chosen frequencies, e.g. around a narrow resonance,
@@ -18,19 +18,19 @@ frequency instead of time stepping. It is useful for
 
 The grid, the geometry and the materials are set up exactly as for the
 time-domain solver, in any geometry mode of the grid. The solver takes the
-same arguments as `SolverFIT3D`:
+boundary and material arguments of `SolverTD` (`bc_low`, `bc_high`,
+`use_stl`, `bg`, `dtype`, `verbose`):
 
 ```python
-from wakis import GridFIT3D, WakeSolver
-from wakis.solverFIT3D_frequency_domain import SolverFIT3DFrequencyDomain
+from wakis import GridFIT3D, SolverFrequencyDomain, WakeSolver
 
 grid = GridFIT3D(xmin, xmax, ymin, ymax, zmin, zmax, Nx, Ny, Nz,
                  stl_solids=stl_solids, stl_materials=stl_materials)
 
-solver = SolverFIT3DFrequencyDomain(grid,
-                                    bc_low=['pec', 'pec', 'pec'],
-                                    bc_high=['pec', 'pec', 'pec'],
-                                    use_stl=True, bg='pec')
+solver = SolverFrequencyDomain(grid,
+                               bc_low=['pec', 'pec', 'pec'],
+                               bc_high=['pec', 'pec', 'pec'],
+                               use_stl=True, bg='pec')
 ```
 
 - Supported boundary conditions are `pec`, `pmc` and `periodic`. Absorbing
@@ -38,8 +38,9 @@ solver = SolverFIT3DFrequencyDomain(grid,
 - The memory of a direct solve grows much faster than in time domain, about
   `1 kB * N**(4/3)` for `N` unknowns (roughly three per cell): 4.6 GB for
   100 000 and 100 GB for one million unknowns. The solver prints this
-  estimate (`solver.memory_estimate`, in bytes) and warns if it exceeds half
-  of the physical memory, so start with coarser meshes than in time domain.
+  estimate (`solver.memory_estimate`, in bytes) before any solve; compare it
+  with the memory available to your machine or job, and start with coarser
+  meshes than in time domain.
 
 ## Faster linear solver (optional)
 

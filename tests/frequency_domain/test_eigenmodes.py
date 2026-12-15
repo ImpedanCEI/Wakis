@@ -6,8 +6,7 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from wakis import GridFIT3D
-from wakis.solverFIT3D_frequency_domain import SolverFIT3DFrequencyDomain
+from wakis import GridFIT3D, SolverFrequencyDomain
 
 A, B, L = 0.1, 0.08, 0.05
 N_CELLS = (10, 8, 5)
@@ -62,7 +61,7 @@ def test_box_eigenmodes(bc_low, bc_high, periodic_z):
     physical modes and are skipped.
     """
     grid = GridFIT3D(0, A, 0, B, 0, L, *(n + 1 for n in N_CELLS), verbose=0)
-    solver = SolverFIT3DFrequencyDomain(grid, bc_low=bc_low, bc_high=bc_high, verbose=0)
+    solver = SolverFrequencyDomain(grid, bc_low=bc_low, bc_high=bc_high, verbose=0)
     frequencies, _, _ = solver.solve_eigenmodes(n_modes=12, target_frequency=3e9)
     physical = frequencies[np.isfinite(frequencies) & (frequencies > 1e6)]
 
@@ -80,7 +79,7 @@ def test_eigenmode_fields():
     of the FIT grid, and no transverse E.
     """
     grid = GridFIT3D(0, A, 0, B, 0, L, *(n + 1 for n in N_CELLS), verbose=0)
-    solver = SolverFIT3DFrequencyDomain(
+    solver = SolverFrequencyDomain(
         grid, bc_low=["pec"] * 3, bc_high=["pec"] * 3, verbose=0
     )
     frequencies, modes, _ = solver.solve_eigenmodes(n_modes=4, target_frequency=2.4e9)

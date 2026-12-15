@@ -1,15 +1,15 @@
 frequency-domain solver
 =======================
 
-solverFIT3D_frequency_domain
-----------------------------
+solverFrequencyDomain
+---------------------
 
-.. automodule:: wakis.solverFIT3D_frequency_domain
+.. automodule:: wakis.solverFrequencyDomain
    :members:
    :show-inheritance:
 
-routines_frequency_domain
--------------------------
+routinesFrequencyDomain
+-----------------------
 
-.. automodule:: wakis.routines_frequency_domain
+.. automodule:: wakis.routinesFrequencyDomain
    :members:

@@ -3,15 +3,12 @@
 # Copyright (c) CERN, 2024.                   #
 # ########################################### #
 
-import os
-import warnings
-
 import numpy as np
 from scipy.sparse import bmat, diags
 from scipy.sparse.linalg import eigsh, spsolve
 
-from .routines_frequency_domain import RoutinesFrequencyDomainMixin
-from .solverFIT3D import SolverFIT3D
+from .routinesFrequencyDomain import RoutinesFrequencyDomainMixin
+from .solver import Solver
 
 try:
     # Optional: Intel MKL PARDISO, a multithreaded sparse direct solver with
@@ -27,30 +24,35 @@ except ImportError:
 MEMORY_PER_UNKNOWN_4_3 = 1e3
 
 
-def _physical_memory():
-    """Total physical memory [bytes], or None where it cannot be read."""
-    try:
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except (AttributeError, ValueError, OSError):
-        return None
-
-
-class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
-    def __init__(self, *args, use_pardiso=None, **kwargs):
+class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
+    def __init__(
+        self,
+        grid,
+        bc_low=("periodic", "periodic", "periodic"),
+        bc_high=("periodic", "periodic", "periodic"),
+        use_pardiso=None,
+        **kwargs,
+    ):
         """
-        Frequency-domain FIT solver on the system matrices of SolverFIT3D.
+        Frequency-domain FIT solver on the system matrices of ``Solver``.
 
         Solves A(omega) e = -j for the electric grid voltages e, with the
-        curl, material and metric matrices of the time-domain solver, so it
-        works for any geometry mode. Takes the arguments of SolverFIT3D
-        (boundary conditions: periodic, PEC, PMC), plus:
+        curl, material and metric matrices shared with ``SolverTD``, so it
+        works for any geometry mode.
 
         Parameters
         ----------
+        grid : GridFIT3D
+            Mesh and geometry.
+        bc_low, bc_high : sequence of str, optional
+            Boundary conditions on the low and high faces in x, y, z order:
+            periodic (default), PEC/electric or PMC/magnetic.
         use_pardiso : bool or None, optional
             Linear solver for ``solve``: True uses Intel MKL PARDISO
             (package ``pypardiso``), False SciPy's SuperLU. None (default)
             uses PARDISO if ``pypardiso`` is installed.
+        **kwargs
+            Passed to ``Solver``: ``use_stl``, ``dtype``, ``bg``, ``verbose``.
         """
         if use_pardiso and PyPardisoSolver is None:
             raise ImportError("use_pardiso=True needs the package 'pypardiso'.")
@@ -58,33 +60,29 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
             PyPardisoSolver is not None if use_pardiso is None else use_pardiso
         )
 
-        bcs = {
-            bc.lower()
-            for bc in (
-                *kwargs.get("bc_low", ["periodic"] * 3),
-                *kwargs.get("bc_high", ["periodic"] * 3),
-            )
-        }
+        bcs = {bc.lower() for bc in (*bc_low, *bc_high)}
         unsupported = bcs - {"periodic", "pec", "electric", "pmc", "magnetic"}
         if unsupported:
             raise NotImplementedError(
-                "SolverFIT3DFrequencyDomain supports periodic, PEC/electric and "
+                "SolverFrequencyDomain supports periodic, PEC/electric and "
                 f"PMC/magnetic boundaries; unsupported: {sorted(unsupported)}"
             )
 
-        super().__init__(*args, **kwargs)
+        super().__init__(grid, bc_low=list(bc_low), bc_high=list(bc_high), **kwargs)
+        self._assemble_material_matrices()
         self._build_active_e_dofs()
         self._assemble_operators()
-        self._check_memory()
+        self._estimate_memory()
 
-    def _check_memory(self):
+    def _estimate_memory(self):
         """
         Estimate the memory of one factorization of the system matrix.
 
         Unlike time stepping, whose memory grows linearly with the number of
         cells, a direct solve needs about 1 kB * N^(4/3) for N unknowns
         (``memory_estimate`` [bytes]); e.g. 4.6 GB for 1e5 and 100 GB for 1e6
-        unknowns. Warns if this exceeds half of the physical memory.
+        unknowns. Comparing it with the available memory is left to the
+        user, who can check it before any solve.
         """
         n_unknowns = len(self.free_E_idx)
         self.memory_estimate = MEMORY_PER_UNKNOWN_4_3 * n_unknowns ** (4 / 3)
@@ -92,15 +90,6 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
             print(
                 f"Frequency-domain system: {n_unknowns} unknowns, about "
                 f"{self.memory_estimate / 1e9:.2g} GB per factorization."
-            )
-        memory = _physical_memory()
-        if memory is not None and self.memory_estimate > 0.5 * memory:
-            warnings.warn(
-                f"The factorization of the {n_unknowns} unknowns needs about "
-                f"{self.memory_estimate / 1e9:.2g} GB, more than half of the "
-                f"{memory / 1e9:.2g} GB of physical memory. Coarsen the mesh or "
-                "use a machine with more memory.",
-                stacklevel=2,
             )
 
     def _build_active_e_dofs(self):
@@ -117,7 +106,7 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
         # except in 1D setups, where Ez has no curl coupling at all.
         if sum(P.nnz == 0 for P in (self.Px, self.Py, self.Pz)) >= 2:
             raise NotImplementedError(
-                "SolverFIT3DFrequencyDomain needs at least two axes with more than one cell."
+                "SolverFrequencyDomain needs at least two axes with more than one cell."
             )
         active_boundary = np.asarray(abs(self.C).sum(axis=0)).ravel() != 0
         self.active_E = (
@@ -133,13 +122,13 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
 
         Electric DOFs are reduced to ``free_E_idx``; magnetic DOFs stay in
         the full space (PMC walls are zero rows of C). With the diagonal
-        matrices of SolverFIT3D:
+        matrices of Solver:
 
             C_red  = C[:, free_E_idx]
             Mnu    = tDs iDmu iDa          (reluctance, magnetic DOFs)
             Meps   = (Ds iDeps itDa)^-1    (permittivity, reduced)
             Msigma = Dsigma (Ds itDa)^-1   (conductivity, reduced)
-            SL     = C_red^T Mnu C_red     (curl-curl stiffness)
+            tCMnuC = C_red^T Mnu C_red     (curl-curl matrix)
         """
         free = self.free_E_idx
         self.C_red = self.C.tocsr()[:, free].tocsr()
@@ -149,18 +138,20 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
         edge_over_face = (self.Ds.diagonal() * self.itDa.diagonal())[free]
         self.Meps = diags(1.0 / (edge_over_face * self.iDeps.diagonal()[free])).tocsr()
         self.Msigma = diags(self.Dsigma.diagonal()[free] / edge_over_face).tocsr()
-        self.SL = (self.C_red.T @ self.Mnu @ self.C_red).tocsr()
+        self.tCMnuC = (self.C_red.T @ self.Mnu @ self.C_red).tocsr()
 
     def build_system_matrix(self, omega):
         """
         Reduced system matrix for exp(+j omega t), omega [rad/s] > 0:
 
-            A(omega) = Msigma + j omega Meps + SL / (j omega)
+            A(omega) = Msigma + j omega Meps + tCMnuC / (j omega)
         """
         omega = float(omega)
         if not np.isfinite(omega) or omega <= 0.0:
             raise ValueError("omega must be finite and positive.")
-        return (self.Msigma + 1j * omega * self.Meps + self.SL / (1j * omega)).tocsr()
+        return (
+            self.Msigma + 1j * omega * self.Meps + self.tCMnuC / (1j * omega)
+        ).tocsr()
 
     def solve(self, omega, source):
         """
@@ -193,7 +184,7 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
 
     def _solve_reduced(self, A, b):
         """
-        Solve the reduced complex system A x = b.
+        Solve A x = b on the active electric DOFs (``free_E_idx``).
 
         PARDISO (``pypardiso``) takes real matrices only, so the complex
         system is solved in its real form
@@ -215,7 +206,7 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
 
     def solve_eigenmodes(self, n_modes=6, target_frequency=None):
         """
-        Lossless eigenmodes SL e = omega^2 Meps e of the reduced system.
+        Lossless eigenmodes tCMnuC e = omega^2 Meps e of the reduced system.
 
         Parameters
         ----------
@@ -246,13 +237,13 @@ class SolverFIT3DFrequencyDomain(RoutinesFrequencyDomainMixin, SolverFIT3D):
                 "The eigenmode solver supports lossless systems only."
             )
         if target_frequency is None:
-            eigenvalues, modes = eigsh(self.SL, k=n_modes, M=self.Meps, which="SM")
+            eigenvalues, modes = eigsh(self.tCMnuC, k=n_modes, M=self.Meps, which="SM")
         else:
             target_frequency = float(target_frequency)
             if not np.isfinite(target_frequency) or target_frequency <= 0.0:
                 raise ValueError("target_frequency must be finite and positive.")
             eigenvalues, modes = eigsh(
-                self.SL,
+                self.tCMnuC,
                 k=n_modes,
                 M=self.Meps,
                 sigma=(2.0 * np.pi * target_frequency) ** 2,

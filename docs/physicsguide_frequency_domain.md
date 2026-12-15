@@ -1,14 +1,15 @@
 # 🔁 Frequency domain: physics
 
 This page extends the [Physics guide](physicsguide.md) with the
-frequency-domain solver `SolverFIT3DFrequencyDomain`. How to use it is
+frequency-domain solver `SolverFrequencyDomain`. How to use it is
 described in the [frequency-domain user's guide](usersguide_frequency_domain.md).
 
 The time-domain solver advances the Maxwell Grid Equations (2a)–(2b) of the
 [Physics guide](physicsguide.md) (section *Maxwell Grid Equations*) step by
 step. The frequency-domain solver solves the same discrete equations for a
 time-harmonic excitation, one linear system per frequency. It uses the curl
-matrix, the metric and the material matrices assembled by `SolverFIT3D`, so
+matrix, the metric and the material matrices assembled by `Solver`, the
+base shared with the time-domain solver `SolverTD`, so
 it works with any geometry mode of the grid: a different geometry mode only
 changes the values of these matrices.
 
@@ -34,12 +35,12 @@ $$
 \mathbf{M}_\sigma = \widetilde{\mathbf{D}}_A\mathbf{M}_\sigma\mathbf{D}_s^{-1}
 $$
 
-(in the code `Mnu`, `Meps`, `Msigma`, and the stiffness `SL` $=\mathbf{C}^T\mathbf{M}_\nu\mathbf{C}$). The symmetric stencil makes the dual curl the transpose of $\mathbf{C}$, so $\mathbf{A}$ is complex symmetric, $\mathbf{A}^T = \mathbf{A}$. Conductive materials enter through $\mathbf{M}_\sigma$ without any time-step condition. The Finite Integration Technique, including its frequency-domain form, goes back to T. Weiland, "A discretization method for the solution of Maxwell's equations for six-component fields", *Archiv für Elektronik und Übertragungstechnik (AEÜ)* 31, 116–120 (1977), and is summarized in [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
+(in the code `Mnu`, `Meps`, `Msigma`, and the curl–curl matrix `tCMnuC` $=\mathbf{C}^T\mathbf{M}_\nu\mathbf{C}$). The symmetric stencil makes the dual curl the transpose of $\mathbf{C}$, so $\mathbf{A}$ is complex symmetric, $\mathbf{A}^T = \mathbf{A}$. Conductive materials enter through $\mathbf{M}_\sigma$ without any time-step condition. The Finite Integration Technique, including its frequency-domain form, goes back to T. Weiland, "A discretization method for the solution of Maxwell's equations for six-component fields", *Archiv für Elektronik und Übertragungstechnik (AEÜ)* 31, 116–120 (1977), and is summarized in [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
 
 **Reduced unknowns.** Only the electric DOFs are reduced; the magnetic DOFs stay in the full space, where PMC walls are zero rows of $\mathbf{C}$. An electric DOF is removed if
 
 - it lies in a perfect conductor ($\varepsilon^{-1} = 0$),
-- it lies on a PEC wall or is the high-side copy of a periodic boundary. `SolverFIT3D` imposes both on the curl, so their columns of $\mathbf{C}$ are zero,
+- it lies on a PEC wall or is the high-side copy of a periodic boundary. `Solver` imposes both on the curl, so their columns of $\mathbf{C}$ are zero,
 - it is a zero-length ghost edge of the symmetric stencil ($L = 0$).
 
 **Beam and impedance.** A beam with velocity $v = \beta c$ and current $I$ along $+z$ is the current $j_z = I\,e^{-jkz}$, $k = \omega/v$, on the $E_z$ edges of the grid line nearest to $(x_\text{source}, y_\text{source})$, at the edge midpoints, as for the time-domain beam source. The longitudinal impedance is the voltage seen by a test particle on the $E_z$ line nearest to $(x_\text{test}, y_\text{test})$:
@@ -68,7 +69,7 @@ $$
 
 with $S_n$ on the source line and $T_n$ on the test line; it is independent of the eigenvector normalization. Near a resonance, the impedance of the direct solve approaches the modal term of that mode.
 
-**Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as $N^{4/3}$ with a nested-dissection ordering [George (1973)](https://doi.org/10.1137/0710032). Wakis estimates it as about $1\,\text{kB}\cdot N^{4/3}$ (`memory_estimate`, calibrated on cavities up to $7\times10^4$ unknowns), e.g. 4.6 GB for $10^5$ and 100 GB for $10^6$ unknowns, and warns if it exceeds half of the physical memory. By default, SciPy's SuperLU [Li (2005)](https://doi.org/10.1145/1089014.1089017) is used. If the package `pypardiso` is installed, Intel MKL PARDISO [Schenk and Gärtner (2004)](https://doi.org/10.1016/j.future.2003.07.011), a multithreaded solver with nested-dissection ordering, is used instead; on a 27 000-unknown cavity it was more than ten times faster. Since `pypardiso` takes real matrices, the complex system is solved in its equivalent real form of twice the size.
+**Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as $N^{4/3}$ with a nested-dissection ordering [George (1973)](https://doi.org/10.1137/0710032). Wakis estimates it as about $1\,\text{kB}\cdot N^{4/3}$ (`memory_estimate`, calibrated on cavities up to $7\times10^4$ unknowns), e.g. 4.6 GB for $10^5$ and 100 GB for $10^6$ unknowns. By default, SciPy's SuperLU [Li (2005)](https://doi.org/10.1145/1089014.1089017) is used. If the package `pypardiso` is installed, Intel MKL PARDISO [Schenk and Gärtner (2004)](https://doi.org/10.1016/j.future.2003.07.011), a multithreaded solver with nested-dissection ordering, is used instead; on a 27 000-unknown cavity it was more than ten times faster. Since `pypardiso` takes real matrices, the complex system is solved in its equivalent real form of twice the size.
 
 **Numerical longitudinal space charge.** On the FIT grid, a free wave propagates with the discrete wavenumber $(2/\Delta z)\sin(k_z\Delta z/2)$, which is smaller than $k_z$, so grid waves are slower than $c$. A beam at exactly $v = c$ is therefore not synchronous with the fields it drives, and its field acquires a small $E_z$. In a uniform pipe this gives a purely reactive, inductive impedance per unit length, proportional to $k^3\Delta z^2$, like a space-charge impedance with a negative effective $1/\gamma^2 \approx -(k\Delta z)^2/12$ (about $+57\;\Omega/\text{m}$ at 3 GHz in a $2\times2$ cm pipe with $\Delta z = 3.75$ mm). It is contained in the impedance of every $v = c$ sweep and decreases as $\Delta z^2$; the time-domain scheme is expected to show an analogous error, modified by the time step (not quantified here).
 
