@@ -256,6 +256,58 @@ def test_wake_time_sampling_boundaries(tmp_path, mode):
     np.testing.assert_allclose(wake.WP, expected, rtol=0, atol=1e-12)
 
 
+def test_wake_time_sampling_long_history(tmp_path):
+    """Check the 3D wake across several time windows against the exact integral.
+
+    The field varies linearly in time, so the integral along the trajectory
+    equals the field at the monitor midpoint times the monitor length.
+    """
+    length = 0.08
+    nz = 4096
+    dz = length / nz
+    z = (np.arange(nz) + 0.5) * dz
+    ds = length / 64
+    dt = ds / c
+    t = np.arange(280) * dt
+    ti = 4 * dt
+    axis = np.array([-1e-3, 0.0, 1e-3])
+    profile = 1.0 + 150.0 * axis[:, None] - 80.0 * axis[None, :]
+
+    ez_path = tmp_path / "Ez_long_history.h5"
+    with h5py.File(ez_path, "w") as hf:
+        hf["x"], hf["y"], hf["z"] = axis, axis, z
+        hf["dx"], hf["dy"], hf["dz"] = np.diff(axis), np.diff(axis), np.full(nz, dz)
+        hf["t"] = t
+        # Keep the test file small while exercising a full-sized field history.
+        for n in range(len(t)):
+            field = (10.0 + n) * profile[:, :, None]
+            hf.create_dataset(
+                f"#{n:05d}",
+                data=np.broadcast_to(field, (*profile.shape, nz)),
+                compression="lzf",
+            )
+
+    wake = WakeSolver(
+        wakelength=200 * ds,
+        q=1e-12,
+        sigmaz=0.01,
+        beta=1.0,
+        ti=ti,
+        Ez_file=str(ez_path),
+        results_folder=str(tmp_path),
+        save=False,
+        verbose=0,
+    )
+    wake.calc_long_WP_3d()
+
+    # Ez is affine in time and the arrival time is affine in z, so linear
+    # interpolation and midpoint integration both recover the exact integral.
+    mean_arrival_step = (ti + (wake.s + length / 2) / c) / dt
+    expected = length * (10.0 + mean_arrival_step)
+    np.testing.assert_allclose(wake.WP_3d, profile[:, :, None] * expected, rtol=1e-12)
+    np.testing.assert_allclose(wake.WP, expected, rtol=1e-12)
+
+
 def _closed_box_loss_factor(tmp_path, dz):
     """Run a closed PEC box wake simulation at longitudinal step dz [m]."""
     a = 0.032
