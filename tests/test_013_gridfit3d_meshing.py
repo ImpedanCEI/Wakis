@@ -8,6 +8,162 @@ from scipy.constants import epsilon_0, mu_0
 from wakis import GridFIT3D, SolverFIT3D
 
 
+def test_nonuniform_stl_faces(tmp_path):
+    """Check the default STL classification at staggered points on a nonuniform grid.
+
+    The grid spacing changes at zero, and the PEC cube faces **coincide** with
+    grid planes. The default method "auto" uses signed distance on the
+    nonuniform axes. For each component, compare the physical samples of the
+    primal and dual masks with the analytic cube bounds. The bounds are
+    inclusive so that face, edge, and corner samples belong to the solid.
+    """
+    path = tmp_path / "cube.stl"
+    pv.Cube(bounds=(-0.5, 0.5) * 3).triangulate().save(path)
+    nodes = np.r_[np.arange(-1, 0, 0.125), np.arange(0, 1.0625, 0.0625)]
+    grid = GridFIT3D(
+        x=nodes,
+        y=nodes,
+        z=nodes,
+        stl_solids={"cube": str(path)},
+        stl_materials={"cube": "pec"},
+        verbose=0,
+    )
+
+    for mask, coordinates in (
+        (grid.primal_masks["cube"], grid.primal_coords),
+        (grid.dual_masks["cube"], grid.dual_coords),
+    ):
+        for component, axes in coordinates.items():
+            xyz = np.meshgrid(*axes, indexing="ij", sparse=True)
+            expected = (
+                (abs(xyz[0]) <= 0.5) & (abs(xyz[1]) <= 0.5) & (abs(xyz[2]) <= 0.5)
+            )
+            physical = tuple(slice(0, len(axis)) for axis in axes)
+            np.testing.assert_array_equal(mask.to_matrix(component)[physical], expected)
+
+
+@pytest.mark.parametrize(
+    ("factor", "threshold"), [(4, 0.2), (4, 0.25), (8, 0.3), (4, None)]
+)
+def test_boolean_subpixel_smoothing(tmp_path, factor, threshold, request):
+    """Threshold the occupancy around each staggered sample of a planar wall."""
+    path = tmp_path / "wall.stl"
+    face = 0.06
+    pv.Cube(bounds=(-2, face, -2, 2, -2, 2)).triangulate().save(path)
+    nodes = np.linspace(-1, 1, 9)
+    grid = GridFIT3D(
+        x=nodes,
+        y=nodes,
+        z=nodes,
+        stl_solids={"wall": str(path), "vacuum": str(path)},
+        stl_materials={"wall": "pec", "vacuum": "vacuum"},
+        subpixel_smoothing=True,
+        subpixel_smoothing_factor=factor,
+        subpixel_smoothing_threshold=threshold,
+        verbose=0,
+    )
+    offsets = ((np.arange(factor) + 0.5) / factor - 0.5) * grid.dx[0]
+    if threshold is None:
+        threshold = 1 / factor**3
+    for masks in (grid.primal_masks, grid.dual_masks):
+        mask = masks["wall"]
+        assert mask.array.dtype == bool
+        for component, axes in mask.coordinates.items():
+            fraction = (axes[0][:, None] + offsets < face).mean(axis=1)
+            expected = np.broadcast_to(
+                (fraction > threshold)[:, None, None], tuple(map(len, axes))
+            )
+            physical = tuple(slice(0, len(axis)) for axis in axes)
+            np.testing.assert_array_equal(mask.to_matrix(component)[physical], expected)
+            vacuum = np.broadcast_to(
+                (axes[0] < face)[:, None, None], tuple(map(len, axes))
+            )
+            np.testing.assert_array_equal(
+                masks["vacuum"].to_matrix(component)[physical], vacuum
+            )
+
+    if request.config.getoption("--debug-plots"):
+        print(f"Planar wall · factor {factor} · threshold {threshold:g}", flush=True)
+        grid.plot_stl_mask_slice("wall", plane="XZ", position=0.0, component="x")
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"subpixel_smoothing_bool": False}, NotImplementedError),
+        ({"subpixel_smoothing_factor": 3}, ValueError),
+        ({"subpixel_smoothing_threshold": 1}, ValueError),
+        ({"stl_method": "legacy"}, ValueError),
+    ],
+)
+def test_subpixel_smoothing_options(tmp_path, options, error):
+    """Reject fractional masks and options outside the supported range."""
+    path = tmp_path / "wall.stl"
+    pv.Cube().triangulate().save(path)
+    nodes = np.linspace(-1, 1, 5)
+    with pytest.raises(error):
+        GridFIT3D(
+            x=nodes,
+            y=nodes,
+            z=nodes,
+            stl_solids={"wall": str(path)},
+            stl_materials={"wall": "pec"},
+            subpixel_smoothing=True,
+            verbose=0,
+            **options,
+        )
+
+
+@pytest.mark.parametrize("factor", [4, 8])
+def test_subpixel_pec_corrugation(tmp_path, factor, request):
+    """Recover a thin corrugated PEC wall between the 2× sampling planes."""
+    dx = 0.01
+    wall_z = np.linspace(-dx, 9 * dx, 21)
+    center = dx * (0.25 + 0.035 * (-1.0) ** np.arange(wall_z.size))
+    width = 0.39 * dx
+    wall_x = np.r_[center - width / 2, (center + width / 2)[::-1]]
+    points = np.column_stack(
+        (wall_x, np.full(wall_x.size, -3 * dx), np.r_[wall_z, wall_z[::-1]])
+    )
+    profile = pv.PolyData(points, faces=np.r_[wall_x.size, np.arange(wall_x.size)])
+    path = tmp_path / "corrugation.stl"
+    profile.triangulate().extrude((0, 6 * dx, 0), capping=True).triangulate().save(path)
+
+    # The entire wall lies between x=0 and x=dx/2, so the 2× grid misses it.
+    transverse_nodes = np.arange(-2, 3) * dx
+    options = dict(
+        x=transverse_nodes,
+        y=transverse_nodes,
+        z=np.arange(9) * dx,
+        stl_solids={"wall": str(path)},
+        stl_materials={"wall": "pec"},
+        verbose=0,
+    )
+    plain_grid = GridFIT3D(**options)
+    assert not plain_grid.primal_masks["wall"].array.any()
+    assert not plain_grid.dual_masks["wall"].array.any()
+
+    grid = GridFIT3D(
+        subpixel_smoothing=True, subpixel_smoothing_factor=factor, **options
+    )
+    solver = SolverFIT3D(grid, bg="vacuum", verbose=0)
+    # Tangential electric edges form a continuous PEC wall at x=0.
+    assert np.all(solver.ieps[2, :-1, :, "y"] == 0)
+    assert np.all(solver.ieps[2, :, :-1, "z"] == 0)
+    np.testing.assert_allclose(solver.ieps[1, 2, :-1, "z"], 1 / epsilon_0)
+    np.testing.assert_allclose(solver.ieps[3, 2, :-1, "z"], 1 / epsilon_0)
+
+    if request.config.getoption("--debug-plots"):
+        for mask_grid, title in (
+            (plain_grid, "Standard 2× sampling"),
+            (grid, f"Boolean smoothing · factor {factor}"),
+        ):
+            print(title, flush=True)
+            mask_grid.plot_stl_mask_slice(
+                "wall", plane="XZ", position=0.0, component="z"
+            )
+
+
 @pytest.mark.parametrize("method", ["legacy", "voxelize_rectilinear"])
 @pytest.mark.parametrize("axis", [0, 1, 2])
 @pytest.mark.parametrize("thin", [False, True])
@@ -112,7 +268,12 @@ def test_grid_h5_roundtrip_with_solid(tmp_path):
 
 @pytest.mark.parametrize(
     "method,nonuniform",
-    [("voxelize_rectilinear", False), ("legacy", False), ("legacy", True)],
+    [
+        ("auto", False),
+        ("voxelize_rectilinear", False),
+        ("legacy", False),
+        ("legacy", True),
+    ],
 )
 def test_staggered_masks(tmp_path, method, nonuniform):
     """Translated solids classify electric and magnetic samples and survive HDF5.
@@ -144,7 +305,6 @@ def test_staggered_masks(tmp_path, method, nonuniform):
     dimensions = (grid.Nx, grid.Ny, grid.Nz)
     solver = SolverFIT3D(
         grid,
-        use_stl=True,
         bg=[3.0, 1.5, 0.02],
         bc_low=["pmc"] * 3,
         bc_high=["pmc"] * 3,

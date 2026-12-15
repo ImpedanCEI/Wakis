@@ -7,7 +7,7 @@ sphinx-design
 numpy>=1.21.0
 scipy>=1.7.0
 matplotlib>=3.4.0
-pyvista>=0.32.0
+pyvista>=0.47.0
 h5py>=3.6.0
 tqdm>=4.62.0
 sphinx-last-updated-by-git

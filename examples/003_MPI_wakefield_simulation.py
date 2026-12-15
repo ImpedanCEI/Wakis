@@ -4,7 +4,7 @@
 # ########################################### #
 
 # Run with:
-# mpiexec -n 4 python 003_MPI_wakefield_simulation.py
+# mpiexec -n 4 python -i 003_MPI_wakefield_simulation.py
 # where 4 is the number of cores
 
 import os
@@ -45,7 +45,7 @@ stl_materials = {
 solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, ZMIN, ZMAX = solids.bounds
 
-# Number of mesh cells
+# Number of grid nodes
 Nx = 80
 Ny = 80
 NZ = 140
@@ -66,7 +66,7 @@ grid = GridFIT3D(
     stl_scale=1.0,
     stl_rotate=[0, 0, 0],
     stl_translate=[0, 0, 0],
-    verbose=1,
+    verbose=1 if rank == 0 else 0,
 )
 
 print(
@@ -75,7 +75,7 @@ print(
 
 # ------------ Beam source & Wake ----------------
 # Beam parameters
-sigmaz = 10e-2  # [m] -> 2 GHz
+sigmaz = 10e-2  # RMS bunch length [m]
 q = 1e-9  # [C]
 beta = 1.0  # beam beta
 xs = 0.0  # x source position [m]
@@ -86,7 +86,7 @@ yt = 0.0  # y test position [m]
 
 from scipy.constants import c
 
-from wakis.sources import Beam
+from wakis.sources import Beam, source
 
 beam = Beam(q=q, sigmaz=sigmaz, beta=beta, xsource=xs, ysource=ys, ti=3 * sigmaz / c)
 
@@ -102,19 +102,21 @@ solver = SolverFIT3D(
     grid,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
     use_mpi=True,  # Activate MPI
-    bg="pec",  # Background material
+    bg="pec",  # Background material,
+    verbose=1 if rank == 0 else 0,
 )
 
 img_folder = "003_img/"
-if not os.path.exists(img_folder):
-    os.mkdir(img_folder)
+os.makedirs(img_folder, exist_ok=True)
 
 # -------------- Custom time loop  -----------------
 run_timeloop = True
 
 if run_timeloop:
+    if rank == 0:
+        print("\n=== Running EM time loop ===", flush=True)
+
     Nt = 3000
     # Plot beam current vs time
     # beam.plot(np.linspace(0, solver.dt*Nt, Nt+1))
@@ -127,20 +129,27 @@ if run_timeloop:
     for n in tqdm(range(Nt)):
         beam.update(solver, n * solver.dt)
 
-        solver.mpi_one_step()
+        solver.one_step()
 
         # Plot inspect every 20 timesteps
-        if n % 20 == 0 and plot_inspect:
+        if n % 100 == 0 and plot_inspect:
             E = solver.mpi_gather_asField("E")
             if rank == 0:
+                print(f"[*] Display the electric field at timestep {n}")
                 fig, ax = E.inspect(
-                    figsize=[20, 6], plane="YZ", off_screen=True, handles=True
+                    figsize=[20, 6],
+                    plane="ZY",
+                    cmap="bwr",
+                    off_screen=True,
+                    handles=True,
                 )
                 fig.savefig(img_folder + "Einspect_" + str(n).zfill(4) + ".png")
                 plt.close(fig)
 
         # Plot E abs in 2D every 20 timesteps
-        if n % 20 == 0 and plot_2D:
+        if n % 100 == 0 and plot_2D:
+            if rank == 0:
+                print(f"[*] Display a 2D electric field slice at timestep {n}")
             solver.plot2D(
                 field="E",
                 component="Abs",
@@ -155,8 +164,12 @@ if run_timeloop:
                 n=n,
             )
 
-        # Plot E z in 1D at diferent transverse positions `pos` every 20 timesteps
+        # Plot E z in 1D at different transverse positions `pos` every 20 timesteps
         if n % 20 == 0 and plot_1D:
+            if rank == 0:
+                print(
+                    f"[*] Display the longitudinal electric field profile at timestep {n}"
+                )
             solver.plot1D(
                 field="E",
                 component="z",
@@ -170,12 +183,15 @@ if run_timeloop:
             )
 
 # -------------- using Wakefield routine  -----------------
-run_wakefield = False
+run_wakefield = True
 
 if run_wakefield:
+    if rank == 0:
+        print("\n=== Running wakefield simulation ===", flush=True)
+
     # ------------ Beam source ----------------
     # Beam parameters
-    sigmaz = 10e-2  # [m] -> 2 GHz
+    sigmaz = 10e-2  # RMS bunch length [m]
     q = 1e-9  # [C]
     beta = 1.0  # beam beta
     xs = 0.0  # x source position [m]
@@ -197,13 +213,27 @@ if run_wakefield:
         ysource=ys,
         xtest=xt,
         ytest=yt,
-        skip_cells=10,
+        skip_cells=skip_cells,
         results_folder=results_folder,
         Ez_file=results_folder + "Ez.h5",
+        verbose=1 if rank == 0 else 0,
     )
 
-    # Reset fields
-    solver.reset_fields()
+    # ----------- Solver & Simulation ----------
+    # boundary conditions
+    bc_low = ["pec", "pec", "pec"]
+    bc_high = ["pec", "pec", "pec"]
+
+    # Solver setup
+    solver = SolverFIT3D(
+        grid,
+        wake,
+        bc_low=bc_low,
+        bc_high=bc_high,
+        use_mpi=True,  # Activate MPI
+        bg="pec",  # Background material
+        verbose=1 if rank == 0 else 0,
+    )
 
     # Solver run
     plotkw2D = {
@@ -233,6 +263,7 @@ if run_wakefield:
     # ----------- 1d plot results --------------------
     if solver.rank == 0:
         # Plot longitudinal wake potential and impedance
+        print("[*] Display the longitudinal wake potential and impedance")
         fig1, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WP, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -247,9 +278,10 @@ if run_wakefield:
 
         fig1.tight_layout()
         fig1.savefig("003_results/longitudinal.png")
-        # plt.show()
+        plt.show()
 
         # Plot transverse x wake potential and impedance
+        print("[*] Display the horizontal wake potential and impedance")
         fig2, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WPx, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -257,16 +289,17 @@ if run_wakefield:
         ax[0].legend()
         ax[0].set_xlim(xmax=wakelength * 1e2)
 
-        ax[1].plot(wake.f * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
+        ax[1].plot(wake.fx * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
         ax[1].set_xlabel("f [GHz]")
         ax[1].set_ylabel("Transverse impedance X [Abs][Ω]", color="b")
         ax[1].legend()
 
         fig2.tight_layout()
         fig2.savefig("003_results/transverse_x.png")
-        # plt.show()
+        plt.show()
 
         # Plot transverse y wake potential and impedance
+        print("[*] Display the vertical wake potential and impedance")
         fig3, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WPy, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -274,16 +307,18 @@ if run_wakefield:
         ax[0].legend()
         ax[0].set_xlim(xmax=wakelength * 1e2)
 
-        ax[1].plot(wake.f * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
+        ax[1].plot(wake.fy * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
         ax[1].set_xlabel("f [GHz]")
         ax[1].set_ylabel("Transverse impedance Y [Abs][Ω]", color="b")
         ax[1].legend()
 
         fig3.tight_layout()
         fig3.savefig("003_results/transverse_y.png")
-        # plt.show()
+        plt.show()
 
     # Plot Electric field component in 1D for several transverse positions
+    if rank == 0:
+        print("[*] Display the longitudinal electric field profile")
     solver.plot1D(
         field="E",
         component="z",
@@ -294,7 +329,7 @@ if run_wakefield:
         off_screen=True,
         title=img_folder + "Ez1d",
     )
-    # plt.show()
+    plt.show()
 
     # ----------- 2d plots results --------------------
     from matplotlib.colors import LinearSegmentedColormap
@@ -304,6 +339,8 @@ if run_wakefield:
     )  # CST's colormap
 
     # Plot Electric field component in 2D using imshow
+    if rank == 0:
+        print("[*] Display a 2D electric field slice")
     solver.plot2D(
         field="E",
         component="z",
@@ -319,148 +356,8 @@ if run_wakefield:
         off_screen=True,
         title=img_folder + "Ez2d",
     )
-    # plt.show()
+    plt.show()
 
     # BONUS: Generate an animation from the plots generated during the simulation
     #        Needs imagemagick package -> `apt install imagemagick`
     # os.system('convert -loop 0 -delay 5 001_img/Ez_*.png 001_img/Ez_sim.gif')
-
-    # ----------- 3d plots results --------------------
-    # Plot Electric field component in 3D using pyvista.plotter
-    solver.plot3D(
-        "E",
-        component="Abs",
-        cmap="rainbow",
-        clim=[0, 500],
-        add_stl=["cavity", "shell"],
-        stl_opacity=0.1,
-        clip_interactive=True,
-        clip_normal="-y",
-    )
-
-    # Plot Abs Electric field on STL solid `cavity`
-    solver.plot3DonSTL(
-        "E",
-        component="Abs",
-        cmap="rainbow",
-        clim=[0, 500],
-        stl_with_field="cavity",
-        field_opacity=1.0,
-        stl_transparent="shell",
-        stl_opacity=0.1,
-        stl_colors="white",
-        # clip_plane=True, clip_normal='-y', clip_origin=[0,0,0], #coming in v0.5.0
-        off_screen=False,
-        zoom=1.2,
-        title="003_img/Ez3d",
-    )
-
-
-# --------------------- Extra -----------------------
-# Callback plotting functions for debugging
-# Need to gather field before, e.g.: Ez = solver.mpi_gather('Ez', x=Nx//2)
-# Need to be plotted in rank 0 only e.g.: if rank == 0: plot1D_field(Ez, 'Ez', n=n, results_folder=img_folder, vmin=-800, vmax=800)
-def plot1D_field(
-    field,
-    name="E",
-    y=Ny // 2,
-    n=None,
-    results_folder="img/",
-    vmin=None,
-    vmax=None,
-):
-    if vmin is None:
-        vmin = -field.max()
-    if ymax is None:
-        vmax = field.max()
-
-    fig, ax = plt.subplots()
-    ax.plot(field[y, :], c="g")
-    ax.set_title(f"{name} at timestep={n}")
-    ax.set_xlabel("z [m]")
-    ax.set_ylabel("Field amplitude")
-    ax.set_ylim((vmin, vmax))
-
-    # plot vertical lines at subdomain borders
-    for r in range(size):
-        if r == 0:
-            ax.axvline(NZ // size * (r + 1) + grid.n_ghosts, c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r), c="blue", alpha=0.5)
-        elif r == (size - 1):
-            ax.axvline(NZ // size * (r + 1), c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r) - grid.n_ghosts, c="blue", alpha=0.5)
-        else:  # outside subdomains
-            ax.axvline(NZ // size * (r + 1) + grid.n_ghosts, c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r) - grid.n_ghosts, c="blue", alpha=0.5)
-
-    fig.tight_layout()
-    fig.savefig(results_folder + name + "1d_" + str(n).zfill(4) + ".png")
-
-    plt.clf()
-    plt.close(fig)
-
-
-def plot2D_field(
-    field,
-    name="E",
-    n=None,
-    results_folder="img/",
-    vmin=None,
-    vmax=None,
-):
-    extent = (0, NZ, 0, Ny)
-    if vmin is None:
-        vmin = -field.max()
-    if vmax is None:
-        vmax = field.max()
-
-    fig, ax = plt.subplots()
-    im = ax.imshow(field, cmap="rainbow", extent=extent, vmin=vmin, vmax=vmax)
-    fig.colorbar(
-        im,
-        cax=make_axes_locatable(ax).append_axes("right", size="5%", pad=0.05),
-    )
-    ax.set_title(f"{name} at timestep={n}")
-    ax.set_xlabel("z [id]")
-    ax.set_ylabel("y [id]")
-
-    # plot vertical lines at subdomain borders
-    for r in range(size):
-        if r == 0:
-            ax.axvline(NZ // size * (r + 1) + grid.n_ghosts, c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r), c="blue", alpha=0.5)
-        elif r == (size - 1):
-            ax.axvline(NZ // size * (r + 1), c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r) - grid.n_ghosts, c="blue", alpha=0.5)
-        else:  # outside subdomains
-            ax.axvline(NZ // size * (r + 1) + grid.n_ghosts, c="red", alpha=0.5)
-            ax.axvline(NZ // size * (r) - grid.n_ghosts, c="blue", alpha=0.5)
-
-    # plot fill rectangles for each subdomain
-    # for r in range(size):
-    #     if r == 0:
-    #         ax.axvspan(NZ//size*(r), NZ//size*(r+1)+grid.n_ghosts, color='darkorange', alpha=0.1)
-    #     elif r == (size-1):
-    #         ax.axvspan(NZ//size*(r)-grid.n_ghosts, NZ//size*(r+1), color='darkorange', alpha=0.1)
-    #     else: #outside subdomains
-    #         ax.axvspan(NZ//size*(r)-grid.n_ghosts, NZ//size*(r+1)+grid.n_ghosts, color='green', alpha=0.1)
-
-    fig.tight_layout(h_pad=0.3)
-    fig.savefig(results_folder + name + "2d_" + str(n).zfill(4) + ".png")
-
-    plt.clf()
-    plt.close(fig)
-
-
-# # Check global material tensors inside loop
-if False:
-    ieps = solver.mpi_gather_asField(solver.ieps)
-    sigma = solver.mpi_gather(solver.sigma, "z", x=Nx // 2)
-    if rank == 0:
-        # Plot eps^-1 tensor
-        fig, ax = ieps.inspect(figsize=[20, 6], plane="YZ", show=False, handles=True)
-        fig.savefig(img_folder + "ieps_inspect.png")
-        plt.close(fig)
-
-        # Plot
-        plot2D_field(sigma, "sigmaz_", results_folder=img_folder)

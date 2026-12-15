@@ -48,7 +48,7 @@ stl_materials = {
 solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, ZMIN, ZMAX = solids.bounds
 
-# Number of mesh cells
+# Number of grid nodes
 Nx = 80
 Ny = 80
 NZ = 140
@@ -69,7 +69,7 @@ grid = GridFIT3D(
     stl_scale=1.0,
     stl_rotate=[0, 0, 0],
     stl_translate=[0, 0, 0],
-    verbose=1,
+    verbose=1 if rank == 0 else 0,
 )
 
 print(
@@ -78,7 +78,7 @@ print(
 
 # ------------ Beam source & Wake ----------------
 # Beam parameters
-sigmaz = 10e-2  # [m] -> 2 GHz
+sigmaz = 10e-2  # RMS bunch length [m]
 q = 1e-9  # [C]
 beta = 1.0  # beam beta
 xs = 0.0  # x source position [m]
@@ -103,19 +103,21 @@ solver = SolverFIT3D(
     grid,
     bc_low=bc_low,
     bc_high=bc_high,
-    use_stl=True,
     use_mpi=True,  # Activate MPI
     use_gpu=True,
     bg="pec",  # Background material
+    verbose=1 if rank == 0 else 0,
 )
 
 img_folder = "004_img/"
-if not os.path.exists(img_folder) and rank == 0:
-    os.mkdir(img_folder)
+os.makedirs(img_folder, exist_ok=True)
 
 # -------------- Custom time loop  -----------------
 run_timeloop = False
 if run_timeloop:
+    if rank == 0:
+        print("\n=== Running EM time loop ===", flush=True)
+
     Nt = 400
     # Plot beam current vs time
     # beam.plot(np.linspace(0, solver.dt*Nt, Nt+1))
@@ -133,6 +135,7 @@ if run_timeloop:
         if n % 20 == 0 and plot_inspect:
             E = solver.mpi_gather_asField("E")
             if rank == 0:
+                print(f"[*] Display the electric field at timestep {n}")
                 fig, ax = E.inspect(
                     figsize=[20, 6], plane="YZ", off_screen=True, handles=True
                 )
@@ -141,6 +144,8 @@ if run_timeloop:
 
         # Plot E abs in 2D every 20 timesteps
         if n % 20 == 0 and plot_2D:
+            if rank == 0:
+                print(f"[*] Display a 2D electric field slice at timestep {n}")
             solver.plot2D(
                 field="E",
                 component="Abs",
@@ -155,8 +160,12 @@ if run_timeloop:
                 n=n,
             )
 
-        # Plot E z in 1D at diferent transverse positions `pos` every 20 timesteps
+        # Plot E z in 1D at different transverse positions `pos` every 20 timesteps
         if n % 20 == 0 and plot_1D:
+            if rank == 0:
+                print(
+                    f"[*] Display the longitudinal electric field profile at timestep {n}"
+                )
             solver.plot1D(
                 field="E",
                 component="z",
@@ -172,9 +181,12 @@ if run_timeloop:
 # -------------- using Wakefield routine  -----------------
 run_wakefield = True
 if run_wakefield:
+    if rank == 0:
+        print("\n=== Running wakefield simulation ===", flush=True)
+
     # ------------ Beam source ----------------
     # Beam parameters
-    sigmaz = 10e-2  # [m] -> 2 GHz
+    sigmaz = 10e-2  # RMS bunch length [m]
     q = 1e-9  # [C]
     beta = 1.0  # beam beta
     xs = 0.0  # x source position [m]
@@ -196,9 +208,10 @@ if run_wakefield:
         ysource=ys,
         xtest=xt,
         ytest=yt,
-        skip_cells=10,
+        skip_cells=skip_cells,
         results_folder=results_folder,
         Ez_file=results_folder + "Ez.h5",
+        verbose=1 if rank == 0 else 0,
     )
 
     # Reset fields
@@ -232,6 +245,7 @@ if run_wakefield:
     if solver.rank == 0:
         # ----------- 1d plot results --------------------
         # Plot longitudinal wake potential and impedance
+        print("[*] Display the longitudinal wake potential and impedance")
         fig1, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WP, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -249,6 +263,7 @@ if run_wakefield:
         # plt.show()
 
         # Plot transverse x wake potential and impedance
+        print("[*] Display the horizontal wake potential and impedance")
         fig2, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WPx, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -256,7 +271,7 @@ if run_wakefield:
         ax[0].legend()
         ax[0].set_xlim(xmax=wakelength * 1e2)
 
-        ax[1].plot(wake.f * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
+        ax[1].plot(wake.fx * 1e-9, np.abs(wake.Zx), c="b", lw=1.5, label="Wakis")
         ax[1].set_xlabel("f [GHz]")
         ax[1].set_ylabel("Transverse impedance X [Abs][Ω]", color="b")
         ax[1].legend()
@@ -266,6 +281,7 @@ if run_wakefield:
         # plt.show()
 
         # Plot transverse y wake potential and impedance
+        print("[*] Display the vertical wake potential and impedance")
         fig3, ax = plt.subplots(1, 2, figsize=[12, 4], dpi=150)
         ax[0].plot(wake.s * 1e2, wake.WPy, c="r", lw=1.5, label="Wakis")
         ax[0].set_xlabel("s [cm]")
@@ -273,7 +289,7 @@ if run_wakefield:
         ax[0].legend()
         ax[0].set_xlim(xmax=wakelength * 1e2)
 
-        ax[1].plot(wake.f * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
+        ax[1].plot(wake.fy * 1e-9, np.abs(wake.Zy), c="b", lw=1.5, label="Wakis")
         ax[1].set_xlabel("f [GHz]")
         ax[1].set_ylabel("Transverse impedance Y [Abs][Ω]", color="b")
         ax[1].legend()
@@ -283,6 +299,8 @@ if run_wakefield:
         # plt.show()
 
     # Plot Electric field component in 1D for several transverse positions
+    if rank == 0:
+        print("[*] Display the longitudinal electric field profile")
     solver.plot1D(
         field="E",
         component="z",
@@ -303,6 +321,8 @@ if run_wakefield:
     )  # CST's colormap
 
     # Plot Electric field component in 2D using imshow
+    if rank == 0:
+        print("[*] Display a 2D electric field slice")
     solver.plot2D(
         field="E",
         component="z",
@@ -324,36 +344,6 @@ if run_wakefield:
     #        Needs imagemagick package -> `apt install imagemagick`
     # os.system('convert -loop 0 -delay 5 001_img/Ez_*.png 001_img/Ez_sim.gif')
 
-    # ----------- 3d plots results --------------------
-    # Plot Electric field component in 3D using pyvista.plotter
-    solver.plot3D(
-        "E",
-        component="Abs",
-        cmap="rainbow",
-        clim=[0, 500],
-        add_stl=["cavity", "shell"],
-        stl_opacity=0.1,
-        clip_interactive=True,
-        clip_normal="-y",
-    )
-
-    # Plot Abs Electric field on STL solid `cavity`
-    solver.plot3DonSTL(
-        "E",
-        component="Abs",
-        cmap="rainbow",
-        clim=[0, 500],
-        stl_with_field="cavity",
-        field_opacity=1.0,
-        stl_transparent="shell",
-        stl_opacity=0.1,
-        stl_colors="white",
-        # clip_plane=True, clip_normal='-y', clip_origin=[0,0,0], #coming in v0.5.0
-        off_screen=False,
-        zoom=1.2,
-        title="004_img/Ez3d",
-    )
-
 
 # --------------------- Extra -----------------------
 # Callback plotting functions for debugging
@@ -373,6 +363,7 @@ def plot1D_field(
     if vmax is None:
         vmax = field.max()
 
+    print(f"[*] Display {name}")
     fig, ax = plt.subplots()
     ax.plot(field[y, :], c="g")
     ax.set_title(f"{name} at timestep={n}")
@@ -413,6 +404,7 @@ def plot2D_field(
     if vmax is None:
         vmax = field.max()
 
+    print(f"[*] Display {name}")
     fig, ax = plt.subplots()
     im = ax.imshow(field, cmap="rainbow", extent=extent, vmin=vmin, vmax=vmax)
     fig.colorbar(
@@ -482,6 +474,7 @@ if False:
     sigma = solver.mpi_gather(solver.sigma, "z", x=Nx // 2)
     if rank == 0:
         # Plot eps^-1 tensor
+        print("[*] Display the inverse permittivity")
         fig, ax = ieps.inspect(figsize=[20, 6], plane="YZ", show=False, handles=True)
         fig.savefig(img_folder + "ieps_inspect.png")
         plt.close(fig)

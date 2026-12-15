@@ -76,15 +76,6 @@ class RoutinesMixin:
             Default keyword arguments are provided by
             :meth:`get_plotting_kwargs` for 2D and 3D plots.
 
-        Raises
-        ------
-        ImportError
-            If the hdf5 dependency cannot be imported.
-
-        Dependencies
-        -----------
-        h5py
-
         Notes
         -----
         - First-order extrapolating ABC faces are applied within each field update.
@@ -158,7 +149,7 @@ class RoutinesMixin:
             plotkw.update(kwargs)
 
         # Time loop
-        for n in tqdm(range(Nt)):
+        for n in tqdm(range(Nt), desc="EM simulation"):
             if source is not None:
                 source.update(self, times[n])
 
@@ -281,12 +272,6 @@ class RoutinesMixin:
         ------
         AttributeError
             If the Wake object is not provided.
-        ImportError
-            If the hdf5 dependency cannot be imported.
-
-        Dependencies
-        -----------
-        h5py
 
         Notes
         -----
@@ -429,10 +414,11 @@ class RoutinesMixin:
         if plot_from is None:
             plot_from = int(self.ti / self.dt)
 
-        print("Running electromagnetic time-domain simulation...")
+        if self.verbose:
+            print("Running wakefield simulation...")
 
         t0 = time.time()
-        for n in tqdm(range(Nt)):
+        for n in tqdm(range(Nt), desc="Wakefield simulation"):
             # Initial condition
             beam.update(self, times[n])
 

@@ -3,8 +3,6 @@
 # Copyright (c) CERN, 2026.                   #
 # ########################################### #
 
-import warnings
-
 import numpy as np
 from scipy.constants import c
 from scipy.constants import epsilon_0 as eps_0
@@ -17,10 +15,10 @@ from .field import Field
 
 
 class BCsMixin:
-    """Configure and apply boundary conditions for ``SolverFIT3D``.
+    """Configure and apply boundary conditions for FIT-based solvers.
 
     Provides the internal PEC, PMC, periodic, ABC, PML, CPML, and TFSF setup
-    routines used when the solver initializes and advances its fields.
+    routines used during operator assembly and time integration.
     """
 
     def _apply_bc_to_C(self):
@@ -992,12 +990,10 @@ class BCsMixin:
 
         if len(abc_axes) > 1:
             axes = ", ".join("xyz"[axis] for axis in abc_axes)
-            warnings.warn(
-                "Mur ABC faces share edges across the "
+            print(
+                "[!] Mur ABC faces share edges across the "
                 f"{axes} axes; edge values currently follow the x, y, z "
-                "face-update order.",
-                RuntimeWarning,
-                stacklevel=2,
+                "face-update order."
             )
 
         wave_speed = 1.0 / np.sqrt(self.eps_bg * self.mu_bg)

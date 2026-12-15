@@ -25,5 +25,6 @@ repos:
     rev: v0.12.11  # Replace with the latest version
     hooks:
       - id: ruff-format  # This runs `ruff format`
+        exclude: '\.ipynb$'
       #- id: ruff-check  # This runs `ruff check`
       #  args: ["--fix"] # otherwise not compatible with Ruff

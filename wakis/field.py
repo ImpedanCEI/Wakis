@@ -21,8 +21,8 @@ class Field:
     Class to handle 3D vector fields stored in a flattened 1D array.
     Uses lexicographic numbering::
 
-        n = 1 + (i-1) + (j-1)*Nx + (k-1)*Nx*Ny
-        len(n) = Nx*Ny*Nz
+        n = i + j*Nx + k*Nx*Ny
+        0 <= i < Nx, 0 <= j < Ny, 0 <= k < Nz
 
     Parameters
     ----------
@@ -39,13 +39,14 @@ class Field:
     use_gpu : bool, optional
         If True, use CuPy for GPU arrays. Default is False.
     coordinates : dict, optional
-        Physical sample axes in metres, keyed by component ('x', 'y', 'z'). E.g.:
-        primal_coordinates = {
-            "x": (tx, y, z),  # Ex: x midpoints, y/z nodes
-            "y": (x, ty, z),  # Ey: y midpoints, x/z nodes
-            "z": (x, y, tz),  # Ez: z midpoints, x/y nodes
-        }
+        Physical sample axes in metres, keyed by component ('x', 'y', 'z').
+        For example::
 
+            primal_coordinates = {
+                "x": (tx, y, z),  # Ex: x midpoints, y/z nodes
+                "y": (x, ty, z),  # Ey: y midpoints, x/z nodes
+                "z": (x, y, tz),  # Ez: z midpoints, x/y nodes
+            }
 
     Attributes
     ----------
@@ -148,6 +149,8 @@ class Field:
         array : ndarray
             Flattened field array of shape (N*3,).
         """
+        if self.on_gpu:
+            array = self.xp.asarray(array)
         self.array[:] = array
 
     def to_matrix(self, key):
@@ -305,15 +308,13 @@ class Field:
                 raise IndexError("Component id not valid")
 
         elif type(key) is int:
-            if key <= self.N:
+            if 0 <= key < self.N:
                 if self.on_gpu:
                     return self.array[key].get()
                 else:
                     return self.array[key]
             else:
-                raise IndexError(
-                    "Lexico-graphic index cannot be higher than product of dimensions"
-                )
+                raise IndexError("Lexicographic index must be in [0, N)")
 
         elif type(key) is slice:
             if self.on_gpu:
@@ -349,12 +350,10 @@ class Field:
                 self.from_matrix(field, key[3])
 
         elif type(key) is int:
-            if key <= self.N:
+            if 0 <= key < self.N:
                 self.array[key] = value
             else:
-                raise IndexError(
-                    "Lexico-graphic index cannot be higher than product of dimensions"
-                )
+                raise IndexError("Lexicographic index must be in [0, N)")
 
         elif type(key) is slice:
             self.array[key] = value
@@ -554,15 +553,14 @@ class Field:
         i, j, k : int
             3D indices corresponding to the lexico-graphic index.
         """
-        if n > (self.N):
-            raise IndexError(
-                "Lexico-graphic index cannot be higher than product of dimensions"
-            )
+        if type(n) is not int:
+            raise TypeError("Lexicographic index must be an integer")
+        if not 0 <= n < self.N:
+            raise IndexError("Lexicographic index must be in [0, N)")
 
+        i = n % self.Nx
+        j = (n // self.Nx) % self.Ny
         k = n // (self.Nx * self.Ny)
-        i = (n - k * self.Nx * self.Ny) % self.Nx
-        j = (n - k * self.Nx * self.Ny) // self.Nx
-
         return i, j, k
 
     def get_abs(self, as_matrix=True):
@@ -1073,6 +1071,7 @@ class Field:
         dpi=100,
         off_screen=False,
         stl_opacity=0.2,
+        clim=None,
     ):
         """Inspect components in 3D using physical coordinates when available.
 
@@ -1104,6 +1103,9 @@ class Field:
         stl_opacity : float, optional
             STL surface opacity in PyVista, between 0 and 1. Default 0.2.
             Surfaces and silhouettes use the grid's STL colors.
+        clim : tuple of float, optional
+            Shared minimum and maximum color limits for both backends.
+            By default, each component is scaled automatically.
 
         Returns
         -------
@@ -1181,8 +1183,12 @@ class Field:
                 values = values[tuple(slice(0, count) for count in counts)]
                 ax = fig.add_subplot(1, len(components), panel + 1, projection="3d")
                 axs.append(ax)
-                scale = xp.max(xp.abs(values))
-                norm = plt.Normalize(vmin=-float(scale), vmax=float(scale))
+                if clim is None:
+                    scale = float(xp.max(xp.abs(values)))
+                    color_limits = (-scale, scale)
+                else:
+                    color_limits = clim
+                norm = plt.Normalize(*color_limits)
                 colors = plt.get_cmap(cmap)(norm(values))
                 if any(len(axis) == 1 for axis in coords):
                     xx, yy, zz = xp.meshgrid(*coords, indexing="ij")
@@ -1294,7 +1300,9 @@ class Field:
                             normal=clip_axis, origin=origin, invert=True
                         )
                     if clipped.n_points:
-                        pl.add_mesh(clipped, scalars=scalars, cmap=cmap, name="clip")
+                        pl.add_mesh(
+                            clipped, scalars=scalars, cmap=cmap, clim=clim, name="clip"
+                        )
                     else:
                         pl.remove_actor("clip")
                     if show_grid:

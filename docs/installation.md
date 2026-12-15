@@ -105,11 +105,11 @@ bash Miniconda3-latest-Linux-x86_64.sh
 source miniconda3/bin/activate
 ```
 
-We encourage the users to create a dedicated python environment with python >=3.9
+Wakis requires Python 3.10 or newer. Use a dedicated environment for the installation.
 ```
 # create dev python environment
-conda create --name wakis-env python=3.13
-conda activate wakis-env
+conda create --name wakis-p3.14 python=3.14
+conda activate wakis-p3.14
 
 # pip install wakis and other useful packages
 pip install wakis                # minimal installation for scripts
