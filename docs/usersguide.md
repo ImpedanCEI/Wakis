@@ -528,7 +528,7 @@ solver.wakesolve(
 
 #### Suppressing the short-bunch numerical self-wake
 
-TF/SF automatically corrects the short-bunch numerical self-wake for a $\beta=1$ bunch traveling along $z$ at fixed `xsource` and `ysource`, including off-axis paths. The scattered wake and impedance still depend on mesh resolution. See [Short-bunch self-wake suppression](#short-bunch-self-wake-suppression) for the field update corrections.
+TF/SF automatically corrects the short-bunch numerical self-wake for a $\beta=1$ bunch traveling along $z$ at fixed `xsource` and `ysource`, including off-axis paths. The scattered wake and impedance still depend on mesh resolution. See {ref}`Short-bunch self-wake suppression <short-bunch-self-wake-suppression>` for the field update corrections.
 
 ### Recomputing some magnitudes
 Once the simulation is finished and the data is safely stored in the HDF5 file, any result of wake potential and/or impedance can be re-computed and optimized. For instance, the longitudinal or transverse impedance can be recomputed using a higher number of samples or a different maximum frequency:
