@@ -315,6 +315,14 @@ With `injection="hard"`, which preserves the previous default behavior, the sour
 
 `WaveformSource` provides the reusable transformation from global Cartesian coordinates $(x,y,z)$ to source-frame coordinates $(u,v,w)$. `PlaneWave` and `WavePacket` use this transformation while keeping their polarization equations explicit in their own `update()` methods.
 
+```{tip}
+#### ⚙️ Source callbacks
+
+A source callback can be easily created as:
+- A function like `def update(solver, time)` placed in a `for` loop after each step `solver.one_step()`.
+- A class with the method `Source.update(solver, time)`, passed to the `solver.emsolve()` routine.
+```
+
 #### Beam source for wakefield simulations
 
 `Beam` is the main excitation used for wakefield and beam-coupling impedance simulations. Calling `SolverFIT3D.wakesolve()` constructs it automatically from the bunch parameters stored in `WakeSolver`. It can also be passed directly to `emsolve()` when only the time-domain fields are needed.
@@ -385,17 +393,14 @@ At each TF/SF boundary, curl corrections add or subtract the incident fields. A 
 
   The solver adds the template-scaled `magnetic_time - magnetic_space` to the axial terms `dtxzHy` and `dtyzHx` through `H_trans`.
 
-**Field templates.** In the total-field region, each Poisson template is interpolated as $T_{\mathrm{low}}+w\,\Delta T$, where $\Delta T=T_{\mathrm{high}}-T_{\mathrm{low}}$ is stored as `delta`. The weight $w=(z_*-z_{\mathrm{low}})/(z_{\mathrm{high}}-z_{\mathrm{low}})$ uses the corresponding primal or dual update position $z_*$.
+**Field templates.** If the entrance and exit templates differ, Wakis blends them as $T_{\mathrm{low}}+w\,\Delta T$, where $\Delta T=T_{\mathrm{high}}-T_{\mathrm{low}}$ is stored as `delta`. The weight $w=(z_*-z_{\mathrm{low}})/(z_{\mathrm{high}}-z_{\mathrm{low}})$ uses the corresponding primal or dual update position $z_*$.
+
+```{note}
+With **identical entrance and exit apertures**, the correction uses a single incident template throughout the total-field region. In a uniform vacuum PEC pipe, this suppresses the bunch's numerical self-wake. With unequal templates, the linear blend approximates the incident field, so residual numerical self-wake can remain.
+```
 
 Current deposition and the FIT update of the remaining fields keep their usual form. Aperture changes still drive physical wakes, and scattered waves and staircase geometry retain their mesh dependence. See [Kärkkäinen et al., *Low-Dispersion Wake Field Calculation Tools*, ICAP 2006](https://proceedings.jacow.org/icap06/PAPERS/MOM2IS03.PDF) for background on numerical dispersion.
 
-```{tip}
-#### ⚙️ Source callbacks
-
-A source callback can be easily created as:
-- A function like `def update(solver, time)` placed in a `for` loop after each step `solver.one_step()`.
-- A class with the method `Source.update(solver, time)`, passed to the `solver.emsolve()` routine.
-```
 
 ### 🧊🔚 Boundary Conditions
 
