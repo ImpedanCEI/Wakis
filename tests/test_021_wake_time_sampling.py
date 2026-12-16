@@ -256,6 +256,65 @@ def test_wake_time_sampling_boundaries(tmp_path, mode):
     np.testing.assert_allclose(wake.WP, expected, rtol=0, atol=1e-12)
 
 
+@pytest.mark.parametrize("counter", [False, True], ids=["co-moving", "counter-moving"])
+def test_wake_time_sampling_long_history(tmp_path, counter):
+    """Check the 3D wake across several time windows against the exact integral.
+
+    The field varies linearly in time and has different amplitudes in the two
+    monitor halves. Each half integrates exactly using its midpoint, and
+    reversing the beam changes when it samples the stronger half.
+    """
+    length = 0.08
+    nz = 4096
+    dz = length / nz
+    z = (np.arange(nz) + 0.5) * dz
+    ds = length / 64
+    dt = ds / c
+    t = np.arange(280) * dt
+    ti = 4 * dt
+    axis = np.array([-1e-3, 0.0, 1e-3])
+    profile = 1.0 + 150.0 * axis[:, None] - 80.0 * axis[None, :]
+    profile_z = np.where(z < length / 2, 1.0, 2.0)
+
+    ez_path = tmp_path / "Ez_long_history.h5"
+    with h5py.File(ez_path, "w") as hf:
+        hf["x"], hf["y"], hf["z"] = axis, axis, z
+        hf["dx"], hf["dy"], hf["dz"] = np.diff(axis), np.diff(axis), np.full(nz, dz)
+        hf["t"] = t
+        # Keep the test file small while exercising a full-sized field history.
+        for n in range(len(t)):
+            field = (10.0 + n) * profile[:, :, None]
+            hf.create_dataset(
+                f"#{n:05d}",
+                data=field * profile_z,
+                compression="lzf",
+            )
+
+    wake = WakeSolver(
+        wakelength=200 * ds,
+        q=1e-12,
+        sigmaz=0.01,
+        beta=1.0,
+        ti=ti,
+        counter_moving=counter,
+        Ez_file=str(ez_path),
+        results_folder=str(tmp_path),
+        save=False,
+        verbose=0,
+    )
+    wake.calc_long_WP_3d()
+
+    distance_low, distance_high = length / 4, 3 * length / 4
+    if counter:
+        distance_low, distance_high = distance_high, distance_low
+    step_low = (ti + (wake.s + distance_low) / c) / dt
+    step_high = (ti + (wake.s + distance_high) / c) / dt
+    sign = -1.0 if counter else 1.0
+    expected = sign * (length / 2) * ((10.0 + step_low) + 2 * (10.0 + step_high))
+    np.testing.assert_allclose(wake.WP_3d, profile[:, :, None] * expected, rtol=1e-12)
+    np.testing.assert_allclose(wake.WP, expected, rtol=1e-12)
+
+
 def _closed_box_loss_factor(tmp_path, dz):
     """Run a closed PEC box wake simulation at longitudinal step dz [m]."""
     a = 0.032
