@@ -426,8 +426,16 @@ class Beam:
                 )
 
     @staticmethod
-    def _get_tfsf_pec_node_mask(solver, z_index):
-        """Return the transverse potential nodes fixed to zero by PEC."""
+    def _get_tfsf_pec_node_mask(solver, z_index, side):
+        """Mark the zero-potential nodes for the TF/SF incident-field solve.
+
+        Fix the outer transverse boundary and each interior node that touches
+        a PEC electric edge. When conductivity is active and the selected
+        longitudinal boundary is PEC or periodic, also fix nodes that touch
+        an electric edge with positive conductivity. This confines the
+        prescribed vacuum field to the aperture at the injection plane.
+        The time-domain solver still uses the original material coefficients.
+        """
         # The outer boundary is PEC, so only the interior nodes need inspection.
         pec_nodes = np.ones((solver.Nx, solver.Ny), dtype=bool)
 
@@ -440,9 +448,20 @@ class Beam:
             | (solver.ieps[1:-1, 1:-1, z_index, "z"] == 0)
             | (solver.ieps[1:-1, 1:-1, z_index - 1, "z"] == 0)
         )
+        boundary = solver.bc_low if side == "low" else solver.bc_high
+        if boundary[2].lower() in ("pec", "periodic") and solver.use_conductivity:
+            # Keep the prescribed vacuum field out of the lossy shell.
+            pec_nodes[1:-1, 1:-1] |= (
+                (solver.sigma[1:-1, 1:-1, z_index, "x"] > 0)
+                | (solver.sigma[:-2, 1:-1, z_index, "x"] > 0)
+                | (solver.sigma[1:-1, 1:-1, z_index, "y"] > 0)
+                | (solver.sigma[1:-1, :-2, z_index, "y"] > 0)
+                | (solver.sigma[1:-1, 1:-1, z_index, "z"] > 0)
+                | (solver.sigma[1:-1, 1:-1, z_index - 1, "z"] > 0)
+            )
         return pec_nodes
 
-    def _solve_tfsf_transverse_potential(self, solver, z_index):
+    def _solve_tfsf_transverse_potential(self, solver, z_index, side):
         """Solve the normalized transverse Poisson problem for TF/SF injection.
 
         The relativistic beam is represented by a line charge at ``(ixs, iys)``.
@@ -477,7 +496,7 @@ class Beam:
         # Map each (x, y) node to its row in the flattened Poisson system.
         # PEC nodes use a Dirichlet row; the five-point stencil applies elsewhere.
         node_indices = np.arange(node_count).reshape(nx, ny)
-        pec_nodes = self._get_tfsf_pec_node_mask(solver, z_index)
+        pec_nodes = self._get_tfsf_pec_node_mask(solver, z_index, side)
         free_x, free_y = np.nonzero(~pec_nodes)
         free_rows = node_indices[free_x, free_y]
 
@@ -538,7 +557,7 @@ class Beam:
         if side not in ("low", "high"):
             raise ValueError("side must be either 'low' or 'high'")
 
-        potential = self._solve_tfsf_transverse_potential(solver, z_index)
+        potential = self._solve_tfsf_transverse_potential(solver, z_index, side)
         electric_x = np.zeros((solver.Nx, solver.Ny), dtype=solver.dtype)
         electric_y = np.zeros_like(electric_x)
         lx = solver.L[:-1, :, z_index, "x"]

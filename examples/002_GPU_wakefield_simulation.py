@@ -36,8 +36,8 @@ solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, zmin, zmax = solids.bounds
 
 # Number of grid nodes
-Nx = 80
-Ny = 80
+Nx = 81
+Ny = 81
 Nz = 141
 
 # set grid and geometry
@@ -122,6 +122,7 @@ solver = SolverFIT3D(
     bc_high=bc_high,
     bg="pec",  # Background material
     use_gpu=True,  # Turn on GPU acceleration!
+    source_type="tfsf",
 )
 
 # BONUS: Inspect material tensors - Uncomment to show!
