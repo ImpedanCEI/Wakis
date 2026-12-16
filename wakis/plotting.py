@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pyvista as pv
 
+from .conformal import plotting as conformal_plotting
+
 
 class PlotMixinSolver:
     """Plotting mixin providing 1D/2D/3D visualization helpers for SolverFIT3D."""
@@ -1570,6 +1572,9 @@ class PlotMixinSolver:
             except Exception:
                 if self.verbose > 1:
                     print(f"[!] Could not add logo widget: {e}")
+
+    # Implemented with the conformal geometry it draws; documented there.
+    plot_mesh_materials = conformal_plotting.plot_mesh_materials
 
 
 class PlotMixinGrid:

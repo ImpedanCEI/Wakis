@@ -11,7 +11,7 @@ from scipy.sparse import diags
 from .boundaries import BCsMixin
 from .field import Field
 from .logger import Logger
-from .materials import material_lib
+from .materials import material_values
 
 
 class Solver(BCsMixin):
@@ -34,9 +34,12 @@ class Solver(BCsMixin):
         Use the grid's MPI decomposition when configuring internal faces.
     dtype : numpy dtype, optional
         Numeric type of the metric and material coefficients.
-    bg : sequence or str, optional
+    bg : sequence or str or None, optional
         Background material as [relative permittivity, relative permeability,
-        conductivity in S/m] or a material library key.
+        conductivity in S/m] or a material library key. None (default) takes
+        the background of the grid (``GridFIT3D(background_material=...)``), vacuum if
+        the grid has none. If both are given they must agree (conformal grids
+        always have one).
     verbose : int or bool, optional
         Verbosity level for terminal output.
     """
@@ -50,7 +53,7 @@ class Solver(BCsMixin):
         use_stl=True,
         use_mpi=False,
         dtype=np.float64,
-        bg=(1.0, 1.0, 0.0),
+        bg=None,
         verbose=1,
     ):
         self.verbose = verbose
@@ -69,7 +72,21 @@ class Solver(BCsMixin):
         self.iA = grid.iA
         self.tL = grid.tL.copy()  # will change with periodic BCs
         self.itA = grid.itA.copy()  # will change with periodic BCs
-        self.background = bg
+        # Background material, normally from the grid; ``background`` keeps
+        # the form it was given in (as logged), the values follow from it.
+        if bg is None:
+            self.background = grid.background_material or [1.0, 1.0, 0.0]
+        else:
+            self.background = bg
+            if (
+                grid.background_material is not None
+                and material_values(bg) != grid.background_material
+            ):
+                raise ValueError(
+                    f"The background is given to GridFIT3D (background_material="
+                    f"{grid.background_material!r}) and to the solver (bg={bg!r}) with "
+                    "different values; set it on the grid only."
+                )
         self.Nx = self.grid.Nx
         self.Ny = self.grid.Ny
         self.Nz = self.grid.Nz
@@ -78,6 +95,12 @@ class Solver(BCsMixin):
         self.dx, self.dy, self.dz = self.grid.dx, self.grid.dy, self.grid.dz
         self.x, self.y, self.z = self.grid.x, self.grid.y, self.grid.z
         self.tx, self.ty, self.tz = self.grid.tx, self.grid.ty, self.grid.tz
+
+        self.dt_factor = 1.0  # sqrt(a_min) of the PEC cut faces
+        if self.use_stl and self.grid.conformal is not None:
+            self.L, self.iA, self.dt_factor = self.grid.conformal.cut_primal_metrics(
+                self.grid, self.L, self.iA
+            )
         self.update_logger(["grid", "background"])
 
         if self.use_mpi:
@@ -157,22 +180,10 @@ class Solver(BCsMixin):
         # Materials
         if verbose:
             print("Adding material tensors...")
-        if type(bg) is str:
-            bg = material_lib[bg.lower()]
-
-        if len(bg) == 3 and bg[2] > 0.0:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                bg[2],
-            )
+        eps_r, mu_r, sigma = material_values(self.background)
+        self.eps_bg, self.mu_bg, self.sigma_bg = eps_r * eps_0, mu_r * mu_0, sigma
+        if sigma > 0.0:
             self.use_conductivity = True
-        else:
-            self.eps_bg, self.mu_bg, self.sigma_bg = (
-                bg[0] * eps_0,
-                bg[1] * mu_0,
-                0.0,
-            )
 
         self.ieps = Field(
             self.Nx,
@@ -225,6 +236,43 @@ class Solver(BCsMixin):
         )
 
     def _apply_stl_materials(self):
+        """Assign STL materials using the selected geometry representation."""
+        if self.grid.geometry_mode == "staircase":
+            self._apply_stl_materials_staircase()
+        elif self.grid.geometry_mode == "conformal":
+            self._apply_stl_materials_conformal()
+
+    def _apply_stl_materials_conformal(self):
+        """
+        Assign STL materials from the conformal geometry
+        (``Conformal.assign_materials``).
+        """
+        self.stl_solids = self.grid.stl_solids
+        self.stl_materials = self.grid.stl_materials
+        self.stl_colors = self.grid.stl_colors
+
+        # PEC solids (eps_r = inf) are eliminated: their conductivity never
+        # enters the field update.
+        self.use_conductivity |= any(
+            material[2] > 0.0 and np.isfinite(material[0])
+            for material in self.stl_materials.values()
+        )
+
+        conformal = self.grid.conformal
+        conformal.assign_materials(
+            self.grid,
+            self.ieps,
+            self.imu,
+            self.sigma,
+            (self.eps_bg / eps_0, self.mu_bg / mu_0, self.sigma_bg),
+        )
+        if self.verbose and len(conformal.filled_edges):
+            print(
+                f"    * {len(conformal.filled_edges)} edges closed at conducting "
+                "sheets thinner than a cell."
+            )
+
+    def _apply_stl_materials_staircase(self):
         """Assign material coefficients from primal and dual staggered masks.
 
         Solid order determines overlap precedence: later solids overwrite

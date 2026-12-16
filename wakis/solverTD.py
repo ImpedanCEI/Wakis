@@ -54,7 +54,7 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
         sigma_factor=1,
         pml_exp=4,
         source_type="direct",
-        bg=[1.0, 1.0, 0.0],
+        bg=None,
         verbose=1,
     ):
         """
@@ -76,8 +76,15 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
             Wakefield object with beam parameters used for wake computations.
         cfln : float, optional
             CFL number used to compute a stable timestep when ``dt`` is None.
+            On a conformal grid with PEC cuts the timestep is
+            min(cfln, sqrt(a_min)) times the CFL limit, with a_min the
+            smallest area fraction of the cut faces (at least the area
+            floor), which keeps it stable (see
+            ``conformal.stabilization.timestep_factor``).
         dt : float, optional
-            Explicit timestep. If provided, it overrides the CFL-based value.
+            Explicit timestep. If provided, it overrides the CFL-based value;
+            ``conformal.stabilization.stable_timestep(solver)`` gives the exact
+            stability limit.
         bc_low, bc_high : list of str, optional
             Boundary conditions for low/high faces in (x, y, z) order.
         use_stl : bool, optional
@@ -116,10 +123,12 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
             Exponent for CPML conductivity profile.
         source_type : str, optional
             Type of source injection: 'direct', or 'tfsf' for 'Total-Field/Scattered-Field'.
-        bg : sequence or str, optional
+        bg : sequence or str or None, optional
             Background material [eps_r, mu_r, sigma] or a material key from
-            the library. If a sigma value is provided conductivity handling is
-            enabled.
+            the library. None (default) takes the background of the grid
+            (``GridFIT3D(background_material=...)``), vacuum if the grid has none. If
+            both are given they must agree (conformal grids always have one).
+            A sigma > 0 enables conductivity handling.
         verbose : int or bool, default 1
             Verbosity level for terminal output. Use `verbose=2` for more detail.
 
@@ -153,6 +162,9 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
             Dual cell widths along each axis, including boundary half-cells.
         dt : float
             Time-step used for time integration.
+        dt_factor : float
+            sqrt(a_min) of the PEC cut faces, 1 without PEC cuts; the
+            timestep uses min(cfln, dt_factor) times the CFL limit.
         cfln : float
             CFL number used when computing dt from grid spacing.
         """
@@ -303,6 +315,10 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
                     + 1 / np.min(self.dz) ** 2
                 )
             )
+            # PEC cut faces: sqrt(a_min) dt_CFL is stable by itself, so it
+            # replaces the safety factor cfln instead of multiplying it.
+            if self.dt_factor < 1.0:
+                self.dt *= min(cfln, self.dt_factor) / cfln
         else:
             self.dt = dt
         self.dt = self.dtype(self.dt)
@@ -316,7 +332,9 @@ class SolverTD(PlotMixin, RoutinesMixin, Solver):
 
             self.tau = (1 / self.ieps.toarray()[mask]) / self.sigma.toarray()[mask]
 
-            if self.dt > self.tau.min():
+            # No active DOF may carry sigma, e.g. when a lossy solid is
+            # smaller than the mesh resolution.
+            if self.tau.size and self.dt > self.tau.min():
                 self.dt = self.tau.min()
 
         if self.verbose > 1:

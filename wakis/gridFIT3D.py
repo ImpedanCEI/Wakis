@@ -10,9 +10,10 @@ import numpy as np
 import pyvista as pv
 from scipy.optimize import least_squares
 
+from .conformal import Conformal
 from .field import Field
 from .logger import Logger
-from .materials import material_colors, material_lib
+from .materials import material_colors, material_lib, material_values
 from .plotting import PlotMixinGrid as PlotMixin
 
 try:
@@ -64,6 +65,9 @@ class GridFIT3D(PlotMixin):
         load_from_h5=None,
         verbose=1,
         *,
+        geometry_mode="staircase",
+        background_material=None,
+        conformal_options=None,
         subpixel_smoothing=False,
         subpixel_smoothing_factor=4,
         subpixel_smoothing_threshold=0.3,
@@ -108,7 +112,9 @@ class GridFIT3D(PlotMixin):
             STL files to import in the domain. {'Solid 1': stl_1, ...}
         stl_materials : dict, optional
             Material properties associated with STL solids.
-            {'Solid 1': [eps1, mu1], ...}
+            {'Solid 1': [eps1, mu1], ...}. In conformal mode, solids with
+            eps_r = inf (e.g. 'pec') are PEC walls, all others normal
+            materials.
         stl_rotate : list or dict, optional
             Angle of rotation to apply to the STL models: [rot_x, rot_y, rot_z].
             If dict, must contain the same keys as stl_solids.
@@ -126,12 +132,30 @@ class GridFIT3D(PlotMixin):
             nodes and interval midpoints and store packed Fields in
             primal_masks and dual_masks. Signed distance includes points on
             the surface and assumes closed, outward-oriented STL solids.
+        geometry_mode : str, optional
+            ``"staircase"`` (default, one material per mesh cell) or
+            ``"conformal"`` (cut edge lengths, face areas and effective
+            materials from the exact STL intersections, conformal FIT).
         load_from_h5 : str, optional
             Load grid from an h5 file previously saved with `save_to_h5`.
         verbose : int or bool, default 1
             Enable verbose output on the terminal. Use `verbose=2` for more detail.
+        background_material : str or sequence, optional
+            Background material around the STL solids: a key of the material
+            library or [eps_r, mu_r, sigma]. ``SolverTD`` takes it from the
+            grid. Default None (vacuum in the solver, unless its ``bg`` is
+            given); vacuum in conformal mode, where the cuts depend on it. As
+            for the solids, eps_r = inf makes the background a PEC wall in
+            conformal mode.
+        conformal_options : dict, optional
+            Conformal mode only: intersection method (``"method"``),
+            tolerance (``"tol"``) and small-cut-cell stabilization
+            (``"stabilization"``, ``"area_floor"``, ``"min_edge_fraction"``);
+            keys and defaults in ``conformal.Conformal``, which keeps
+            the validated settings and the cut data as ``grid.conformal``.
         subpixel_smoothing : bool, default False
-            Oversample non-vacuum STL solids around each staggered field sample.
+            Oversample non-vacuum STL solids around each staggered field sample
+            in staircase mode.
             Requires uniform axes and the rectilinear voxelizer.
         subpixel_smoothing_factor : int, default 4
             Even number of fine samples per cell width and axis.
@@ -178,6 +202,9 @@ class GridFIT3D(PlotMixin):
             Inactive terminal storage planes are false.
         stl_solids, stl_materials, stl_colors : dict
             STL solid file paths, materials, and colors.
+        conformal : Conformal or None
+            Settings, node classification and cut data of the conformal
+            geometry; None in staircase mode.
         (...)
         """
 
@@ -190,6 +217,27 @@ class GridFIT3D(PlotMixin):
         self.subpixel_smoothing_threshold = subpixel_smoothing_threshold
         if subpixel_smoothing and not subpixel_smoothing_bool:
             raise NotImplementedError("Only boolean subpixel smoothing is supported.")
+
+        self.geometry_mode = geometry_mode.lower()
+
+        if self.geometry_mode not in ("staircase", "conformal"):
+            raise ValueError("[!] geometry_mode must be 'staircase' or 'conformal'.")
+        if self.geometry_mode == "conformal" and subpixel_smoothing:
+            raise ValueError("Subpixel smoothing requires staircase geometry.")
+
+        if background_material is None and self.geometry_mode == "conformal":
+            background_material = "vacuum"  # the cuts depend on the background
+        self.background_material = (
+            None
+            if background_material is None
+            else material_values(background_material)
+        )
+
+        if self.geometry_mode != "conformal" and conformal_options is not None:
+            raise ValueError("conformal_options requires geometry_mode='conformal'.")
+        self.conformal = None
+        if self.geometry_mode == "conformal":
+            self.conformal = Conformal(conformal_options, self.background_material)
 
         # Grid data
         # generate from file
@@ -263,6 +311,11 @@ class GridFIT3D(PlotMixin):
         self.stl_scale = stl_scale
         self.stl_colors = stl_colors
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.background_material is not None:
+            self.update_logger(["background_material"])
+        if self.conformal is not None:
+            self.update_logger(["geometry_mode"])
+            self.logger.grid["conformal_options"] = self.conformal.options
         if stl_rotate != [0.0, 0.0, 0.0]:
             self.update_logger(["stl_rotate"])
         if stl_translate != [0.0, 0.0, 0.0]:
@@ -486,7 +539,10 @@ class GridFIT3D(PlotMixin):
                 stl_translate=self.stl_translate,
                 stl_colors=self.stl_colors,
                 verbose=self.verbose,
+                geometry_mode=self.geometry_mode,
                 stl_method=self.stl_method,
+                background_material=self.background_material,
+                conformal_options=self.conformal and self.conformal.options,
                 subpixel_smoothing=self.subpixel_smoothing,
                 subpixel_smoothing_factor=self.subpixel_smoothing_factor,
                 subpixel_smoothing_threshold=self.subpixel_smoothing_threshold,
@@ -746,7 +802,12 @@ class GridFIT3D(PlotMixin):
             dual_mask.to_matrix("z")[:-1, :-1, :] = mask[1::2, 1::2, ::2]
             self.dual_masks[key] = dual_mask
 
-            self._check_thin_features(key, mask)
+            if self.conformal is not None:
+                self.conformal.add_node_masks(key, mask)
+            else:
+                # Conformal grids report thin features from the exact STL
+                # crossings instead (conformal.intersections.report_diagnostics).
+                self._check_thin_features(key, mask)
 
             solid_mask = primal_mask.array
             del mask, classified_grid
@@ -761,6 +822,9 @@ class GridFIT3D(PlotMixin):
                 print(
                     f"    * STL solid {key}: {np.sum(solid_mask)} samples marked inside the solid."
                 )
+
+        if self.conformal is not None:
+            self.conformal.build(self)
 
     def _check_thin_features(self, key, mask):
         """Report under-resolved solid features sampled only at edge midpoints."""
@@ -1129,7 +1193,13 @@ class GridFIT3D(PlotMixin):
             hf.create_dataset("y", data=np.array(self.y))
             hf.create_dataset("z", data=np.array(self.z))
 
-            # Save stl_ variables as groups
+            if self.conformal is not None:
+                self.conformal.save_to_h5(hf.create_group("conformal"))
+            if self.background_material is not None:
+                hf.attrs["background_material"] = self.background_material
+
+            # Save stl_ variables as groups, in the STL order: later solids
+            # take precedence where solids overlap.
             for attr in [
                 "stl_solids",
                 "stl_materials",
@@ -1138,7 +1208,7 @@ class GridFIT3D(PlotMixin):
                 "stl_rotate",
                 "stl_translate",
             ]:
-                grp = hf.create_group(attr)
+                grp = hf.create_group(attr, track_order=True)
                 dct = getattr(self, attr)
                 if dct is None or not isinstance(dct, dict):
                     dct = {}
@@ -1164,7 +1234,9 @@ class GridFIT3D(PlotMixin):
         """
         Load grid axis arrays and STL metadata from an HDF5 file.
 
-        Restore primal node arrays and current-format STL masks. Dual
+        Restore primal node arrays, current-format STL masks, the background
+        material and, in conformal mode, ``grid.conformal`` (its options and
+        node masks; the cut data is recomputed from the STL files). Dual
         coordinates and all FIT metrics are recomputed from the node arrays.
         Packed electric masks are restored when present; older files leave
         primal_masks empty without querying the original STL files.
@@ -1186,6 +1258,12 @@ class GridFIT3D(PlotMixin):
             self.y = hf["y"][()]
             self.z = hf["z"][()]
             self.Nx, self.Ny, self.Nz = len(self.x), len(self.y), len(self.z)
+
+            self.geometry_mode = "conformal" if "conformal" in hf else "staircase"
+            if "background_material" in hf.attrs:
+                self.background_material = [
+                    float(v) for v in hf.attrs["background_material"]
+                ]
 
             # Load stl_ variables from groups
             for attr in [
@@ -1259,6 +1337,12 @@ class GridFIT3D(PlotMixin):
                     material_mask.fromarray(mask)
                     getattr(self, name)[key] = material_mask
 
+            self.conformal = None
+            if self.geometry_mode == "conformal":
+                self.conformal = Conformal.load_from_h5(hf["conformal"], self)
+                if self.stl_solids:
+                    self.conformal.build(self)
+
         # add verbosity
         if self.verbose > 1:
             print(f"Loaded grid with {self.Nx * self.Ny * self.Nz} mesh cells:")
@@ -1282,6 +1366,8 @@ class GridFIT3D(PlotMixin):
         self.update_logger(["Nx", "Ny", "Nz", "dx", "dy", "dz"])
         self.update_logger(["xmin", "xmax", "ymin", "ymax", "zmin", "zmax"])
         self.update_logger(["stl_solids", "stl_materials"])
+        if self.background_material is not None:
+            self.update_logger(["background_material"])
         if self.stl_rotate != [0.0, 0.0, 0.0]:
             self.update_logger(["stl_rotate"])
         if self.stl_translate != [0.0, 0.0, 0.0]:

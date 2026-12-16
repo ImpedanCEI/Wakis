@@ -114,9 +114,22 @@ def test_subpixel_smoothing_options(tmp_path, options, error):
         )
 
 
-@pytest.mark.parametrize("factor", [4, 8])
-def test_subpixel_pec_corrugation(tmp_path, factor, request):
-    """Recover a thin corrugated PEC wall between the 2× sampling planes."""
+@pytest.mark.parametrize(
+    ("geometry", "closed"),
+    [
+        ({"subpixel_smoothing": True, "subpixel_smoothing_factor": 4}, [2]),
+        ({"subpixel_smoothing": True, "subpixel_smoothing_factor": 8}, [2]),
+        ({"geometry_mode": "conformal"}, [2]),
+    ],
+    ids=["subpixel4", "subpixel8", "conformal"],
+)
+def test_pec_corrugation(tmp_path, geometry, closed, request):
+    """Recover a thin corrugated PEC wall between the 2× sampling planes.
+
+    Subpixel smoothing and the conformal fill both close the node plane x=0
+    next to the wall. The grid planes z = k dx pass through vertex rows of
+    the profile.
+    """
     dx = 0.01
     wall_z = np.linspace(-dx, 9 * dx, 21)
     center = dx * (0.25 + 0.035 * (-1.0) ** np.arange(wall_z.size))
@@ -143,20 +156,20 @@ def test_subpixel_pec_corrugation(tmp_path, factor, request):
     assert not plain_grid.primal_masks["wall"].array.any()
     assert not plain_grid.dual_masks["wall"].array.any()
 
-    grid = GridFIT3D(
-        subpixel_smoothing=True, subpixel_smoothing_factor=factor, **options
-    )
+    grid = GridFIT3D(**geometry, **options)
     solver = SolverFIT3D(grid, bg="vacuum", verbose=0)
-    # Tangential electric edges form a continuous PEC wall at x=0.
-    assert np.all(solver.ieps[2, :-1, :, "y"] == 0)
-    assert np.all(solver.ieps[2, :, :-1, "z"] == 0)
-    np.testing.assert_allclose(solver.ieps[1, 2, :-1, "z"], 1 / epsilon_0)
-    np.testing.assert_allclose(solver.ieps[3, 2, :-1, "z"], 1 / epsilon_0)
+    # Tangential electric edges form a continuous PEC wall on the closed
+    # node planes; the neighbouring planes stay vacuum.
+    for i in closed:
+        assert np.all(solver.ieps[i, :-1, :, "y"] == 0)
+        assert np.all(solver.ieps[i, :, :-1, "z"] == 0)
+    for i in sorted({1, 3} - set(closed)):
+        np.testing.assert_allclose(solver.ieps[i, 2, :-1, "z"], 1 / epsilon_0)
 
     if request.config.getoption("--debug-plots"):
         for mask_grid, title in (
             (plain_grid, "Standard 2× sampling"),
-            (grid, f"Boolean smoothing · factor {factor}"),
+            (grid, str(geometry)),
         ):
             print(title, flush=True)
             mask_grid.plot_stl_mask_slice(
