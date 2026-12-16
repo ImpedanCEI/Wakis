@@ -362,7 +362,7 @@ $$E^t = E^s + E^i$$
 At each TF/SF boundary, curl corrections add or subtract the incident fields. A **2D Poisson solve** supplies transverse electric-field templates, scaled by the instantaneous bunch current.
 
 - **Assumptions:** $\beta=1$, vacuum wave impedance, and straight vacuum pipe cross-sections at both injection planes.
-- **Potential boundary:** zero potential on the outer transverse boundary and at nodes incident to PEC electric edges, including longitudinal edges.
+- **Potential boundary:** enforze zero potential on the outer transverse boundary and at nodes incident to PEC electric edges, including longitudinal edges. **Lossy edges at longitudinal PEC or periodic ends:** the incident-field Poisson solve also fixes nodes that touch conductive edges at those injection planes. This approximates the incident field as confined to the vacuum aperture. The time-domain material coefficients still model the shell as lossy.
 - **Staggering:** E and H profiles use their respective sample positions and times.
 - **Cutoff:** injection ends when the bunch centre passes the exit plane by **8σ**. The omitted charge is approximately $6.2\times10^{-16}$ of the bunch, compared with $2.9\times10^{-7}$ at 5σ. The later cutoff reduces the residual amplified by transverse wake integration.
 
