@@ -481,7 +481,7 @@ def test_field_inspect3d_clipping():
     try:
         plotter.subplot(0, 1)
         before = tuple(plotter.actors["clip"].mapper.dataset.bounds)
-        widget = plotter.widgets.slider_widgets[0]
+        widget = plotter.slider_widgets[0]
         widget.GetRepresentation().SetValue(-0.01)
         widget.InvokeEvent("EndInteractionEvent")
         plotter.subplot(0, 0)
@@ -606,7 +606,7 @@ def test_mask_components(stl_mask_grid, method, grid_type, component):
             initial_count = clipped.n_cells
             bounds = list(clipped.bounds)
             bounds[1] = (bounds[0] + bounds[1]) / 2
-            widget = plotter.widgets.box_widgets[0]
+            widget = plotter.box_widgets[0]
             widget.PlaceWidget(bounds)
             widget.InvokeEvent("EndInteractionEvent")
             clipped = plotter.actors["mask"].mapper.dataset
@@ -620,7 +620,7 @@ def test_mask_components(stl_mask_grid, method, grid_type, component):
             plane = kwargs["plane"]
             normal = next(i for i, axis in enumerate("XYZ") if axis not in plane)
             coords = fields["solid"].coordinates[component]
-            widget = plotter.widgets.slider_widgets[0]
+            widget = plotter.slider_widgets[0]
             widget.GetRepresentation().SetValue(float(coords[normal][-1]))
             widget.InvokeEvent("EndInteractionEvent")
             section = plotter.actors["slice"].mapper.dataset
