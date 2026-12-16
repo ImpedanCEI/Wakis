@@ -64,8 +64,9 @@ class Beam:
         -----
         TF/SF injection assumes beta=1 and straight vacuum pipe cross-sections
         at the injection planes. Incident fields are evaluated at staggered
-        positions/times and injection ends eight rms bunch lengths after the
-        bunch centre passes the exit plane to suppress Gaussian-tail offsets.
+        positions and times. The incident beam's axial curl is automatically
+        corrected for numerical dispersion. Injection ends eight rms bunch
+        lengths after the bunch centre passes the exit plane.
         """
 
         self.xsource, self.ysource = xsource, ysource
@@ -115,6 +116,26 @@ class Beam:
             * np.exp(-(s**2) / (2 * self.sigmaz**2))
         )
 
+    def _set_tfsf_planes(self, solver):
+        """Set local current limits and the physical injection planes."""
+        self.at_low_boundary = not solver.use_mpi or solver.rank == 0
+        self.at_high_boundary = not solver.use_mpi or solver.rank == solver.size - 1
+        low_pml = solver.bc_low[2].lower() in ("cpml", "pml")
+        high_pml = solver.bc_high[2].lower() in ("cpml", "pml")
+
+        # Apply the PML offset only on the corresponding physical z face.
+        self.j_start = solver.n_pml + 1 if self.at_low_boundary and low_pml else 1
+        high_offset = solver.n_pml + 2 if high_pml else 2
+        if self.at_high_boundary:
+            self.j_stop = solver.Nz - high_offset
+        else:
+            # Current slices exclude the stop; Nz - 1 includes the last physical cell.
+            self.j_stop = solver.Nz - 1
+
+        # The end ranks share the physical plane locations with their templates.
+        self.low_plane = solver.z[self.j_start] if self.at_low_boundary else None
+        self.high_plane = solver.z[self.j_stop] if self.at_high_boundary else None
+
     def _initialize(self, solver, t):
         """Locate the beam and prepare the selected injection mode once."""
         self.is_first_update = False
@@ -137,6 +158,10 @@ class Beam:
 
     def _initialize_tfsf(self, solver, t):
         """Set TF/SF planes, current history, and incident field templates."""
+        if self.beta != 1.0:
+            raise NotImplementedError(
+                "TF/SF injection requires a relativistic beam (beta=1)."
+            )
         if solver.verbose and solver.activate_cpml:
             print("[!] Beam uses Total-Field/Scattered-Field injection with CPML")
         elif solver.verbose and solver.activate_pml:
@@ -167,6 +192,165 @@ class Beam:
             self._calculate_tfsf_injected_fields(
                 solver, z_index=self.j_stop, side="high"
             )
+        self._prepare_tfsf_dispersion_correction(solver)
+
+    def _prepare_tfsf_dispersion_correction(self, solver):
+        """Continue the entrance and exit TEM templates through the TF/SF region."""
+
+        # Share the entrance and exit templates across MPI ranks.
+        if solver.use_mpi:
+            self._tfsf_field_templates["low"], self.low_plane = solver.comm.bcast(
+                (self._tfsf_field_templates.get("low"), self.low_plane),
+                root=0,
+            )
+            self._tfsf_field_templates["high"], self.high_plane = solver.comm.bcast(
+                (self._tfsf_field_templates.get("high"), self.high_plane),
+                root=solver.size - 1,
+            )
+
+        # Transfer the templates to the field backend in Fortran order.
+        xp = solver.E_trans.xp
+        low_ex, low_ey, low_hx, low_hy = self._tfsf_field_templates.get("low")
+        high_ex, high_ey, high_hx, high_hy = self._tfsf_field_templates.get("high")
+        self._dispersion_templates = {
+            "low": (
+                xp.asarray(low_ex, order="F"),
+                xp.asarray(low_ey, order="F"),
+                xp.asarray(low_hx, order="F"),
+                xp.asarray(low_hy, order="F"),
+            ),
+            "delta": None,
+        }
+        # A blend is only needed when the entrance and exit templates differ.
+        if not (
+            np.array_equal(low_ex, high_ex)
+            and np.array_equal(low_ey, high_ey)
+            and np.array_equal(low_hx, high_hx)
+            and np.array_equal(low_hy, high_hy)
+        ):
+            self._dispersion_templates["delta"] = (
+                xp.asarray(high_ex - low_ex, order="F"),
+                xp.asarray(high_ey - low_ey, order="F"),
+                xp.asarray(high_hx - low_hx, order="F"),
+                xp.asarray(high_hy - low_hy, order="F"),
+            )
+
+        # Set the correction bounds on the staggered grid.
+        self.h_start = self.j_start
+        self.h_stop = self.j_stop
+        self.e_start = self.j_start + int(self.at_low_boundary)
+        self.e_stop = self.j_stop + int(self.at_high_boundary)
+        self.dt = float(solver.dt)
+
+        # Normalize the corrections using the beam and grid parameters.
+        # fmt: off
+        self.e_norm = (
+            self.q * self.v
+            / (solver.tdx[self.ixs] * solver.tdy[self.iys])
+        )
+        self.h_norm = (
+            self.e_norm * solver.tdz[self.e_start : self.e_stop]
+            / (self.v * self.dt)
+        )
+        # fmt: on
+
+        # Blend the entrance and exit templates along z.
+        self._dispersion_h_weight = np.clip(
+            (solver.tz[self.h_start + 1 : self.h_stop + 1] - self.low_plane)
+            / (self.high_plane - self.low_plane),
+            0,
+            1,
+        )
+        self._dispersion_e_weight = np.clip(
+            (solver.z[self.e_start : self.e_stop] - self.low_plane)
+            / (self.high_plane - self.low_plane),
+            0,
+            1,
+        )
+
+    def _update_tfsf_dispersion_correction(self, solver, t, current_profile):
+        """Replace the beam profile's axial difference with its time difference."""
+
+        # Sample the bunch at the staggered electric and magnetic field times.
+        profile_primal_t = self._compute_longitudinal_profile(
+            solver.z,
+            t,
+            self.zmin,
+        )
+        profile_dual_t_minus_half = self._compute_longitudinal_profile(
+            solver.tz[self.h_start + 1 : self.h_stop + 1],
+            t - 0.5 * self.dt,
+            self.zmin,
+        )
+        profile_primal_t_plus_dt = self._compute_longitudinal_profile(
+            solver.z[self.e_start : self.e_stop],
+            t + self.dt,
+            self.zmin,
+        )
+
+        # fmt: off
+        # Calculate the electric space-time correction.
+        electric_space = (
+            self.e_norm
+            * np.diff(profile_primal_t)[self.h_start : self.h_stop]
+        )
+        electric_time = (
+            self.e_norm * profile_dual_t_minus_half
+            - current_profile[self.h_start : self.h_stop]
+        ) * (
+            solver.dz[self.h_start : self.h_stop]
+            / (self.v * self.dt)
+        )
+        electric_correction = electric_space - electric_time
+
+        # Calculate the magnetic space-time correction.
+        magnetic_space = np.diff(current_profile[self.e_start - 1 : self.e_stop])
+        magnetic_time = (
+            profile_primal_t[self.e_start : self.e_stop]
+            - profile_primal_t_plus_dt
+        ) * self.h_norm
+        magnetic_correction = magnetic_time - magnetic_space
+        # fmt: on
+
+        # Weight the electric profile before transferring it to the solver backend.
+        xp = solver.E_trans.xp
+        delta = self._dispersion_templates["delta"]
+        if delta is not None:
+            weighted_electric_correction = xp.asarray(
+                electric_correction * self._dispersion_h_weight,
+                dtype=solver.dtype,
+            )
+        electric_correction = xp.asarray(electric_correction, dtype=solver.dtype)
+        entrance_x, entrance_y, _, _ = self._dispersion_templates["low"]
+        electric_x = solver.E_trans.to_matrix("x")[:, :, self.h_start : self.h_stop]
+        electric_y = solver.E_trans.to_matrix("y")[:, :, self.h_start : self.h_stop]
+
+        # 1D z correction to 3D x,y,z correction
+        xp.multiply(entrance_x[:, :, None], electric_correction, out=electric_x)
+        xp.multiply(entrance_y[:, :, None], electric_correction, out=electric_y)
+        if delta is not None:
+            change_x, change_y, _, _ = delta
+            electric_x += change_x[:, :, None] * weighted_electric_correction
+            electric_y += change_y[:, :, None] * weighted_electric_correction
+
+        # Weight the magnetic profile before transferring it to the solver backend.
+        if delta is not None:
+            weighted_magnetic_correction = xp.asarray(
+                magnetic_correction * self._dispersion_e_weight,
+                dtype=solver.dtype,
+            )
+        magnetic_correction = xp.asarray(magnetic_correction, dtype=solver.dtype)
+        _, _, entrance_x, entrance_y = self._dispersion_templates["low"]
+        magnetic_x = solver.H_trans.to_matrix("x")[:, :, self.e_start : self.e_stop]
+        magnetic_y = solver.H_trans.to_matrix("y")[:, :, self.e_start : self.e_stop]
+
+        # 1D z correction to 3D x,y,z correction
+        xp.multiply(entrance_x[:, :, None], magnetic_correction, out=magnetic_x)
+        xp.multiply(entrance_y[:, :, None], magnetic_correction, out=magnetic_y)
+        if delta is not None:
+            _, _, change_x, change_y = delta
+            magnetic_x += change_x[:, :, None] * weighted_magnetic_correction
+            magnetic_y += change_y[:, :, None] * weighted_magnetic_correction
 
     def _update_direct(self, solver, profile):
         """Update the longitudinal current over the complete local domain."""
@@ -185,13 +369,10 @@ class Beam:
         t = float(t)
         t_half = t + 0.5 * float(solver.dt)
         # [C] [m/s] [1/m] / [m] / [m] = [A/m²]
-        Jprofile = (
-            self.q
-            * self.v
-            * profile[self.j_start : self.j_stop]
-            / solver.tdx[self.ixs]
-            / solver.tdy[self.iys]
+        current_profile = (
+            self.q * self.v * profile / solver.tdx[self.ixs] / solver.tdy[self.iys]
         )
+        Jprofile = current_profile[self.j_start : self.j_stop]
         dJ = Jprofile - self.Jold
         solver.J[self.ixs, self.iys, self.j_start : self.j_stop, "z"] += dJ
         self.Jold = Jprofile
@@ -199,31 +380,35 @@ class Beam:
         if solver.injection_done:
             return
 
-        # Update transverse E and H fields on the injection planes using the
-        # pre-calculated 2D templates.
+        self._update_tfsf_dispersion_correction(solver, t, current_profile)
+        # Use xp to stay in GPU when use_GPU=True
+        xp = solver.E_trans.xp
+
         if self.at_low_boundary:
-            Einj_x, Einj_y, _, _ = self.get_injected_2D_slice(
-                solver, solver.z[self.j_start], t, side="low"
+            low = self.j_start
+            electric_x, electric_y, _, _ = self.get_injected_2D_slice(
+                solver, solver.z[low], t, side="low"
             )
-            solver.E_trans[:, :, self.j_start, "x"] = Einj_x
-            solver.E_trans[:, :, self.j_start, "y"] = Einj_y
-            _, _, Hinj_x, Hinj_y = self.get_injected_2D_slice(
-                solver, solver.tz[self.j_start + 1], t_half, side="low"
+            _, _, magnetic_x, magnetic_y = self.get_injected_2D_slice(
+                solver, solver.tz[low + 1], t_half, side="low"
             )
-            solver.H_trans[:, :, self.j_start, "x"] = -Hinj_x
-            solver.H_trans[:, :, self.j_start, "y"] = -Hinj_y
+            solver.E_trans.to_matrix("x")[:, :, low] += xp.asarray(electric_x)
+            solver.E_trans.to_matrix("y")[:, :, low] += xp.asarray(electric_y)
+            solver.H_trans.to_matrix("x")[:, :, low] = -xp.asarray(magnetic_x)
+            solver.H_trans.to_matrix("y")[:, :, low] = -xp.asarray(magnetic_y)
 
         if self.at_high_boundary:
-            Einj_x, Einj_y, _, _ = self.get_injected_2D_slice(
-                solver, solver.z[self.j_stop], t, side="high"
+            high = self.j_stop
+            electric_x, electric_y, _, _ = self.get_injected_2D_slice(
+                solver, solver.z[high], t, side="high"
             )
-            solver.E_trans[:, :, self.j_stop, "x"] = -Einj_x
-            solver.E_trans[:, :, self.j_stop, "y"] = -Einj_y
-            _, _, Hinj_x, Hinj_y = self.get_injected_2D_slice(
-                solver, solver.tz[self.j_stop + 1], t_half, side="high"
+            _, _, magnetic_x, magnetic_y = self.get_injected_2D_slice(
+                solver, solver.tz[high + 1], t_half, side="high"
             )
-            solver.H_trans[:, :, self.j_stop, "x"] = Hinj_x
-            solver.H_trans[:, :, self.j_stop, "y"] = Hinj_y
+            solver.E_trans.to_matrix("x")[:, :, high] = -xp.asarray(electric_x)
+            solver.E_trans.to_matrix("y")[:, :, high] = -xp.asarray(electric_y)
+            solver.H_trans.to_matrix("x")[:, :, high] += xp.asarray(magnetic_x)
+            solver.H_trans.to_matrix("y")[:, :, high] += xp.asarray(magnetic_y)
 
         # At 8 sigma the omitted Gaussian charge is about 6e-16 of the bunch;
         # earlier truncation leaves an exit offset.
@@ -232,35 +417,13 @@ class Beam:
             solver.injection_done = True
             del solver.E_trans, solver.H_trans
             del self._tfsf_field_templates
+            del self._dispersion_templates
             del solver.tf_dxz, solver.tf_dyz, solver.tf_dtxz, solver.tf_dtyz
             if solver.verbose > 1:
                 print(
                     f"[!] Total-Field/Scattered-Field injection done at t={t:.3e}s, "
                     f"switching to regular field updates"
                 )
-
-    def _set_tfsf_planes(self, solver):
-        """Set local current limits and the physical injection planes."""
-        self.at_low_boundary = not solver.use_mpi or solver.rank == 0
-        self.at_high_boundary = not solver.use_mpi or solver.rank == solver.size - 1
-        low_pml = solver.bc_low[2].lower() in ("cpml", "pml")
-        high_pml = solver.bc_high[2].lower() in ("cpml", "pml")
-
-        # Apply the PML offset only on the corresponding physical z face.
-        self.j_start = solver.n_pml + 1 if self.at_low_boundary and low_pml else 1
-        high_offset = solver.n_pml + 2 if high_pml else 2
-        if self.at_high_boundary:
-            self.j_stop = solver.Nz - high_offset
-        else:
-            # Current slices exclude the stop; Nz - 1 includes the last physical cell.
-            self.j_stop = solver.Nz - 1
-
-        # All MPI ranks use the same global high plane to end injection together.
-        if solver.use_mpi:
-            global_stop = solver.NZ - high_offset
-            self.high_plane = solver.Z[global_stop]
-        else:
-            self.high_plane = solver.z[self.j_stop]
 
     @staticmethod
     def _get_tfsf_pec_node_mask(solver, z_index):
@@ -372,10 +535,6 @@ class Beam:
 
     def _calculate_tfsf_injected_fields(self, solver, z_index, side):
         """Compute transverse TEM templates using the plane's primal edge lengths."""
-        if self.beta != 1.0:
-            raise NotImplementedError(
-                "Only relativistic beta=1 is currently implemented."
-            )
         if side not in ("low", "high"):
             raise ValueError("side must be either 'low' or 'high'")
 

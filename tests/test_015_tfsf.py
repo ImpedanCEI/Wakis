@@ -5,12 +5,14 @@ checks propagation through the lossy STL geometry used by test 007. Run with
 ``--debug-plots`` to display the gathered field and rank bounds.
 """
 
+import h5py
 import numpy as np
 import pytest
 import pyvista as pv
-from scipy.constants import c, epsilon_0
+from scipy.constants import c, epsilon_0, mu_0
+from scipy.special import gamma, ndtr
 
-from wakis import GridFIT3D, SolverFIT3D, WakeSolver
+from wakis import GridFIT3D, SolverFIT3D, SolverTD, WakeSolver
 from wakis.sources import Beam
 from wakis.sources.beam import Z0
 
@@ -296,6 +298,331 @@ def test_tfsf_conformal_no_static_remnant(tmp_path):
     )
     solver.wakesolve(wakelength=1.5, plot=False)
     assert np.abs(solver.H.toarray()).max() < 1.0
+def test_dispersion_straight_pipe_wake(tmp_path, use_gpu):
+    """An off-axis relativistic bunch should produce no geometric wake in a straight pipe.
+
+    Use the 5 mm bunch and rectangular PEC pipe from issue #136. Check that
+    the longitudinal wake stays near zero over the full record and the
+    transverse wake stays near zero around the bunch, where dispersion
+    previously produced a dip.
+    """
+    dz = 0.0005
+    dz_cells = round(0.2 / dz)
+    grid = GridFIT3D(
+        x=np.linspace(-0.006, 0.006, 25),
+        y=np.linspace(-0.0025, 0.0025, 11),
+        z=np.linspace(0, 0.2, dz_cells + 1),
+        verbose=0,
+    )
+    wake = WakeSolver(
+        sigmaz=0.005,
+        ysource=0.001,
+        wakelength=0.08,
+        skip_cells=round(0.009 / dz),
+        save=False,
+        verbose=0,
+        results_folder=str(tmp_path),
+        Ez_file=str(tmp_path / "wake.h5"),
+    )
+    corrected = SolverTD(
+        grid,
+        wake,
+        bc_low=["pec", "pec", "cpml"],
+        bc_high=["pec", "pec", "cpml"],
+        n_pml=round(0.005 / dz),
+        use_gpu=use_gpu,
+        verbose=0,
+    )
+    corrected.wakesolve(compute_plane="both")
+
+    s = corrected.wake.s
+    prompt = np.abs(s) <= 0.02
+    assert np.max(np.abs(corrected.wake.WP)) < 1e-6  # V/pC
+    # Issue #136 measured a -0.0885 V/pC leading dip on this mesh.
+    assert np.max(np.abs(corrected.wake.WPy[prompt])) < 1e-6  # V/pC
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_dispersion_preserves_pulse(dtype):
+    """TF/SF injection should preserve an independently seeded longitudinal pulse.
+
+    A relativistic bunch contributes no longitudinal electric field in a
+    straight PEC pipe. By superposition, adding it should leave an existing
+    Ez pulse unchanged. Start both solvers with the same pulse and inject
+    the bunch into only one. Compare Ez during propagation and absorption
+    by CPML, allowing for roundoff in each solver precision.
+    """
+    dz = 0.0005
+    dz_cells = round(0.2 / dz)
+    grid = GridFIT3D(
+        x=np.linspace(-0.006, 0.006, 25),
+        y=np.linspace(-0.0025, 0.0025, 11),
+        z=np.linspace(0, 0.2, dz_cells + 1),
+        verbose=0,
+    )
+    boundary = ["pec", "pec", "cpml"]
+    corrected = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=10, dtype=dtype, verbose=0
+    )
+    reference = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=10, dtype=dtype, verbose=0
+    )
+    pulse = (
+        1e5
+        * np.cos(np.pi * reference.x[:, None, None] / 0.012)
+        * np.cos(np.pi * reference.y[None, :, None] / 0.005)
+        * np.exp(-0.5 * ((reference.tz[None, None, 1:] - 0.03) / 0.005) ** 2)
+    )
+    pulse[reference.ieps.to_matrix("z") == 0] = 0
+    for solver in (corrected, reference):
+        solver.E.to_matrix("z")[:, :, :-1] = pulse[:, :, :-1]
+
+    initial_norm = np.linalg.norm(pulse)
+    # Float32 rounds the curl of the much larger transverse beam field.
+    tolerance = 2e-3 if dtype == np.float32 else 1e-8
+    checkpoints = (100, 300, 600)
+
+    def compare(solver, t):
+        reference.one_step()
+        if round(t / float(solver.dt)) + 1 in checkpoints:
+            difference = np.linalg.norm(solver.E.field_z - reference.E.field_z)
+            assert difference / initial_norm < tolerance
+
+    beam = Beam(sigmaz=0.005, ysource=0.001)
+    corrected.emsolve(Nt=checkpoints[-1], source=beam, callback=compare)
+
+
+def test_dispersion_preserves_taper_wake(tmp_path):
+    """TF/SF should suppress the numerical dip while retaining the taper's wake.
+
+    Use an asymmetric PEC jaw to excite a transverse wake. Check that the
+    leading dip is suppressed on the coarse mesh and that halving the axial
+    cell size gives comparable peak position, peak amplitude, and downstream wake.
+    """
+    # The PEC jaw has two slopes and a flat throat.
+    section = [
+        (-0.007, 0.0030, 0.065),
+        (-0.007, 0.00165, 0.090),
+        (-0.007, 0.00165, 0.110),
+        (-0.007, 0.0030, 0.135),
+        (-0.007, 0.0040, 0.135),
+        (-0.007, 0.0040, 0.065),
+    ]
+    surface = pv.PolyData(np.array(section), faces=[6, *range(6)])
+    tapered_jaw = tmp_path / "jaw.stl"
+    surface.extrude((0.014, 0, 0), capping=True).triangulate().save(tapered_jaw)
+
+    wakes = []
+    for name, dz in (("coarse", 0.0005), ("fine", 0.00025)):
+        dz_cells = round(0.2 / dz)
+        grid = GridFIT3D(
+            x=np.linspace(-0.006, 0.006, 25),
+            y=np.linspace(-0.0025, 0.0025, 11),
+            z=np.linspace(0, 0.2, dz_cells + 1),
+            stl_solids={"jaw": str(tapered_jaw)},
+            stl_materials={"jaw": "pec"},
+            verbose=0,
+        )
+        wake = WakeSolver(
+            sigmaz=0.005,
+            ysource=0.001,
+            wakelength=0.08,
+            skip_cells=round(0.009 / dz),
+            save=False,
+            verbose=0,
+            results_folder=str(tmp_path),
+            Ez_file=str(tmp_path / f"{name}.h5"),
+        )
+        solver = SolverTD(
+            grid,
+            wake,
+            bc_low=["pec", "pec", "cpml"],
+            bc_high=["pec", "pec", "cpml"],
+            n_pml=round(0.005 / dz),
+            verbose=0,
+        )
+        solver.wakesolve(compute_plane="transverse")
+        wakes.append(solver.wake)
+
+    coarse, fine = wakes
+    leading = (coarse.s > -0.016) & (coarse.s < -0.005)
+    assert np.min(coarse.WPy[leading]) > -1e-3  # V/pC
+
+    coarse_peak, fine_peak = np.argmax(coarse.WPy), np.argmax(fine.WPy)
+    assert fine.WPy[fine_peak] > 0.5  # The asymmetric PEC jaw drives a nonzero wake.
+    assert abs(coarse.s[coarse_peak] - fine.s[fine_peak]) < 0.0005
+    np.testing.assert_allclose(coarse.WPy[coarse_peak], fine.WPy[fine_peak], rtol=0.12)
+
+    downstream = (fine.s >= 0.015) & (fine.s <= 0.070)
+    coarse_tail = np.interp(fine.s[downstream], coarse.s, coarse.WPy)
+    fine_tail = fine.WPy[downstream]
+    # Refining dz also changes the axial staircase approximation to the taper.
+    assert np.linalg.norm(coarse_tail - fine_tail) < 0.2 * np.linalg.norm(fine_tail)
+
+
+def test_dispersion_unequal_templates_faraday(tmp_path, use_gpu):
+    """Check the first magnetic update where two unequal TF/SF templates blend.
+
+    An off-axis beam crosses a one-sided PEC step. At an interior plane, the
+    signed Hx update from rest must agree with Faraday's law applied to the
+    weighted incident electric fields.
+    """
+    step = tmp_path / "step.stl"
+    pv.Box(bounds=(-0.005, 0.005, 0.00175, 0.005, 0.06, 0.14)).triangulate().save(step)
+    grid = GridFIT3D(
+        x=np.linspace(-0.004, 0.004, 9),
+        y=np.linspace(-0.004, 0.004, 17),
+        z=np.linspace(0, 0.12, 121),
+        stl_solids={"step": str(step)},
+        stl_materials={"step": "pec"},
+        verbose=0,
+    )
+    boundary = ["pec", "pec", "cpml"]
+    solver = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=5, use_gpu=use_gpu, verbose=0
+    )
+    beam = Beam(sigmaz=0.005, ysource=-0.001)
+    k = 3 * solver.Nz // 4
+    z_h = solver.tz[k + 1]
+    dt = float(solver.dt)
+    t = beam.ti + (z_h - solver.z[0] - beam.sigmaz) / c
+    beam.update(solver, t)
+
+    weight = (z_h - beam.low_plane) / (beam.high_plane - beam.low_plane)
+    assert 0 < weight < 1
+    entrance_ey = beam.get_injected_2D_slice(solver, solver.z[k], t, "low")[1]
+    exit_ey = beam.get_injected_2D_slice(solver, solver.z[k], t, "high")[1]
+    assert not np.allclose(entrance_ey, exit_ey)
+
+    expected_hx = np.zeros((solver.Nx, solver.Ny))
+    for side, fraction in (("low", 1.0 - weight), ("high", weight)):
+        ey_left = beam.get_injected_2D_slice(solver, solver.z[k], t, side)[1]
+        ey_right = beam.get_injected_2D_slice(solver, solver.z[k + 1], t, side)[1]
+        ey_before = beam.get_injected_2D_slice(solver, z_h, t - dt / 2, side)[1]
+        ey_after = beam.get_injected_2D_slice(solver, z_h, t + dt / 2, side)[1]
+        # From rest, Faraday's update sees only the incident-field correction.
+        expected_hx += (
+            fraction
+            * (dt * (ey_left - ey_right) / solver.dz[k] + (ey_before - ey_after) / c)
+            / mu_0
+        )
+
+    solver.one_step()
+    np.testing.assert_allclose(
+        solver.H[:, :, k, "x"], expected_hx, rtol=1e-9, atol=1e-11
+    )
+
+
+def test_dispersion_step_transition(tmp_path):
+    """Check that the TF/SF correction preserves physical wakes at an aperture step.
+
+    Reverse the step between 4 mm and 8 mm square PEC pipes to exercise both
+    directions with unequal entrance and exit templates. Offset the source by
+    0.5 mm to excite a dipolar wake at the centred witness.
+
+    Compare step-out minus step-in against the analytical longitudinal Gaussian
+    and its DC impedance. Panofsky-Wenzel gives the transverse dipolar
+    reference as an integrated Gaussian that rises to a plateau.
+
+    Check the longitudinal field along the source trajectory upstream of
+    each step, where a light-speed bunch should have zero longitudinal
+    self-field. This catches the numerical self-wake that can cancel when the
+    two wakes are subtracted, and fails without the in-out blend correction.
+    """
+    length = 0.12
+    sigmaz = 0.005
+    source_offset = 0.0005
+    small_half_width, large_half_width = 0.002, 0.004
+    boundary = ["pec", "pec", "cpml"]
+    wakes = {}
+    inlet_ez_peaks = []
+    for direction, entrance_half_width, exit_half_width in (
+        ("in", large_half_width, small_half_width),
+        ("out", small_half_width, large_half_width),
+    ):
+        vacuum_pipes = {}
+        for side, half_width, zmin, zmax in (
+            ("entrance", entrance_half_width, -0.010, length / 2),
+            ("exit", exit_half_width, length / 2, length + 0.010),
+        ):
+            path = tmp_path / f"{direction}_{side}.stl"
+            pv.Box(
+                bounds=(-half_width, half_width, -half_width, half_width, zmin, zmax)
+            ).triangulate().save(path)
+            vacuum_pipes[side] = str(path)
+
+        grid = GridFIT3D(
+            x=np.linspace(-0.0045, 0.0045, 19),
+            y=np.linspace(-0.0045, 0.0045, 19),
+            z=np.linspace(0, length, 121),
+            stl_solids=vacuum_pipes,
+            stl_materials={"entrance": "vacuum", "exit": "vacuum"},
+            verbose=0,
+        )
+        wake = WakeSolver(
+            sigmaz=sigmaz,
+            ysource=source_offset,
+            wakelength=0.035,
+            skip_cells=9,
+            save=False,
+            verbose=0,
+            results_folder=str(tmp_path),
+            Ez_file=str(tmp_path / f"{direction}.h5"),
+        )
+        solver = SolverTD(
+            grid, wake, bc_low=boundary, bc_high=boundary, n_pml=5, bg="pec", verbose=0
+        )
+        solver.wakesolve(compute_plane="both")
+        wakes[direction] = wake
+
+        # Sample the inlet while the bunch is still well upstream of the step.
+        with h5py.File(wake.Ez_file) as fields:
+            z = fields["z"][:]
+            probe = np.abs(z - 0.020).argmin()
+            ix = np.abs(fields["x"][:] - wake.xsource).argmin()
+            iy = np.abs(fields["y"][:] - wake.ysource).argmin()
+            bunch_z = wake.v * (fields["t"][:] - wake.ti)
+            passage = np.flatnonzero(np.abs(bunch_z - z[probe]) <= 2 * sigmaz)
+            inlet_ez_peaks.append(
+                max(abs(fields[f"#{n:05d}"][ix, iy, probe]) for n in passage)
+            )
+
+    step_in, step_out = wakes["in"], wakes["out"]
+    np.testing.assert_array_equal(step_out.s, step_in.s)
+
+    # Wakis integrates Ez/q, so the additional step-out energy loss is negative.
+    longitudinal_impedance = Z0 / np.pi * np.log(large_half_width / small_half_width)
+    peak = c * longitudinal_impedance * 1e-12 / (np.sqrt(2 * np.pi) * sigmaz)
+    reference = -peak * np.exp(-0.5 * (step_out.s / sigmaz) ** 2)
+    difference = step_out.WP - step_in.WP
+    relative_error = np.linalg.norm(difference - reference) / np.linalg.norm(reference)
+
+    # Halving dz brings the error down to 2.3%, while halving only dx and dy gives 11.6%.
+    assert relative_error < 0.12
+    np.testing.assert_allclose(
+        step_out.Z[0] - step_in.Z[0], longitudinal_impedance, rtol=0.02
+    )
+
+    # The dipole coefficient uses the inverse squared conformal radii of the squares.
+    radius_factor = 8 * np.sqrt(np.pi) / gamma(0.25) ** 2
+    dipole_coefficient = (Z0 / np.pi) * (
+        (radius_factor * small_half_width) ** -2
+        - (radius_factor * large_half_width) ** -2
+    )
+    # Panofsky-Wenzel integrates the Gaussian into a transverse wake plateau.
+    transverse_reference = (
+        c * dipole_coefficient * source_offset * 1e-12 * ndtr(step_out.s / sigmaz)
+    )
+    transverse_difference = step_out.WPy - step_in.WPy
+    transverse_error = np.linalg.norm(
+        transverse_difference - transverse_reference
+    ) / np.linalg.norm(transverse_reference)
+    # Halving the transverse spacing reduces the dipolar wake error from 3.9% to 2.2%.
+    assert transverse_error < 0.06
+
+    # Allow 1% of the reference peak voltage spread over the inlet length.
+    reference_field = peak * (step_out.q * 1e12) / (length / 2)
+    assert max(inlet_ez_peaks) < 0.01 * reference_field
 
 
 def test_tfsf_matches_serial_across_mpi_boundary():
@@ -429,8 +756,6 @@ def test_007_geometry_with_tfsf_across_mpi_boundaries(request):
 
 def test_mpi_wake_output(tmp_path):
     """Gather physical Ez edges and reproduce serial wake integration."""
-    import h5py
-
     from wakis import WakeSolver
 
     MPI = pytest.importorskip("mpi4py.MPI")
