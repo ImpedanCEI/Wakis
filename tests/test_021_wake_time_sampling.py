@@ -256,11 +256,13 @@ def test_wake_time_sampling_boundaries(tmp_path, mode):
     np.testing.assert_allclose(wake.WP, expected, rtol=0, atol=1e-12)
 
 
-def test_wake_time_sampling_long_history(tmp_path):
+@pytest.mark.parametrize("counter", [False, True], ids=["co-moving", "counter-moving"])
+def test_wake_time_sampling_long_history(tmp_path, counter):
     """Check the 3D wake across several time windows against the exact integral.
 
-    The field varies linearly in time, so the integral along the trajectory
-    equals the field at the monitor midpoint times the monitor length.
+    The field varies linearly in time and has different amplitudes in the two
+    monitor halves. Each half integrates exactly using its midpoint, and
+    reversing the beam changes when it samples the stronger half.
     """
     length = 0.08
     nz = 4096
@@ -272,6 +274,7 @@ def test_wake_time_sampling_long_history(tmp_path):
     ti = 4 * dt
     axis = np.array([-1e-3, 0.0, 1e-3])
     profile = 1.0 + 150.0 * axis[:, None] - 80.0 * axis[None, :]
+    profile_z = np.where(z < length / 2, 1.0, 2.0)
 
     ez_path = tmp_path / "Ez_long_history.h5"
     with h5py.File(ez_path, "w") as hf:
@@ -283,7 +286,7 @@ def test_wake_time_sampling_long_history(tmp_path):
             field = (10.0 + n) * profile[:, :, None]
             hf.create_dataset(
                 f"#{n:05d}",
-                data=np.broadcast_to(field, (*profile.shape, nz)),
+                data=field * profile_z,
                 compression="lzf",
             )
 
@@ -293,6 +296,7 @@ def test_wake_time_sampling_long_history(tmp_path):
         sigmaz=0.01,
         beta=1.0,
         ti=ti,
+        counter_moving=counter,
         Ez_file=str(ez_path),
         results_folder=str(tmp_path),
         save=False,
@@ -300,10 +304,13 @@ def test_wake_time_sampling_long_history(tmp_path):
     )
     wake.calc_long_WP_3d()
 
-    # Ez is affine in time and the arrival time is affine in z, so linear
-    # interpolation and midpoint integration both recover the exact integral.
-    mean_arrival_step = (ti + (wake.s + length / 2) / c) / dt
-    expected = length * (10.0 + mean_arrival_step)
+    distance_low, distance_high = length / 4, 3 * length / 4
+    if counter:
+        distance_low, distance_high = distance_high, distance_low
+    step_low = (ti + (wake.s + distance_low) / c) / dt
+    step_high = (ti + (wake.s + distance_high) / c) / dt
+    sign = -1.0 if counter else 1.0
+    expected = sign * (length / 2) * ((10.0 + step_low) + 2 * (10.0 + step_high))
     np.testing.assert_allclose(wake.WP_3d, profile[:, :, None] * expected, rtol=1e-12)
     np.testing.assert_allclose(wake.WP, expected, rtol=1e-12)
 
