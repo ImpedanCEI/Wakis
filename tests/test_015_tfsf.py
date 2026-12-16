@@ -626,6 +626,49 @@ def test_tfsf_matches_serial_across_mpi_boundary():
         )
 
 
+@pytest.mark.parametrize("boundary_z", ["pec", "periodic"])
+def test_tfsf_lossy_entrance(boundary_z, use_gpu):
+    """Suppress the entrance spike at PEC and periodic ends of a lossy cavity."""
+    solids = {
+        "cavity": "tests/stl/007_vacuum_cavity.stl",
+        "shell": "tests/stl/007_lossymetal_shell.stl",
+    }
+    bounds = (pv.read(solids["cavity"]) + pv.read(solids["shell"])).bounds
+    grid = GridFIT3D(
+        *bounds,
+        32,
+        32,
+        84,
+        stl_solids=solids,
+        stl_materials={"cavity": "vacuum", "shell": [30, 1.0, 30]},
+        stl_method="voxelize_rectilinear",
+        verbose=0,
+    )
+    solver = SolverTD(
+        grid,
+        bc_low=["pec", "pec", boundary_z],
+        bc_high=["pec", "pec", boundary_z],
+        bg="pec",
+        source_type="tfsf",
+        use_gpu=use_gpu,
+        verbose=0,
+    )
+    beam = Beam(sigmaz=0.1)
+    # Follow the bunch from outside the pipe to 0.5 m into the chamber.
+    steps = round((beam.ti + 0.5 / c) / float(solver.dt))
+    entrance_peak = chamber_peak = 0.0
+    for n in range(steps):
+        beam.update(solver, n * float(solver.dt))
+        solver.one_step()
+        ez = solver.E.to_matrix("z")
+        entrance_peak = max(entrance_peak, np.max(np.abs(ez[:, :, :6])))
+        chamber_peak = max(chamber_peak, np.max(np.abs(ez[:, :, 12:-12])))
+
+    # On this mesh the uncorrected entrance peak exceeded the chamber peak.
+    assert entrance_peak < 0.2 * chamber_peak
+    assert chamber_peak > 1000  # V/m, to ensure the cavity field survives.
+
+
 def test_007_geometry_with_tfsf_across_mpi_boundaries(request):
     """Use test 007's lossy cavity and PEC boundaries with TF/SF on 2 or 3 ranks."""
     MPI = pytest.importorskip("mpi4py.MPI")
