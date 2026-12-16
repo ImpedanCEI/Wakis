@@ -46,8 +46,8 @@ solids = pv.read(solid_1) + pv.read(solid_2)
 xmin, xmax, ymin, ymax, ZMIN, ZMAX = solids.bounds
 
 # Number of grid nodes
-Nx = 80
-Ny = 80
+Nx = 81  # use odd mesh for transverse calculations
+Ny = 81
 NZ = 140
 
 grid = GridFIT3D(
@@ -88,7 +88,7 @@ from scipy.constants import c
 
 from wakis.sources import Beam, source
 
-beam = Beam(q=q, sigmaz=sigmaz, beta=beta, xsource=xs, ysource=ys, ti=3 * sigmaz / c)
+beam = Beam(q=q, sigmaz=sigmaz, beta=beta, xsource=xs, ysource=ys, ti=6 * sigmaz / c)
 
 results_folder = f"003_results_n{rank}/"
 
@@ -105,6 +105,7 @@ solver = SolverFIT3D(
     use_mpi=True,  # Activate MPI
     bg="pec",  # Background material,
     verbose=1 if rank == 0 else 0,
+    source_type="tfsf",
 )
 
 img_folder = "003_img/"
@@ -243,7 +244,7 @@ if run_wakefield:
         "patch_reverse": True,  # patch logical_not('cavity')
         "vmin": -1e3,
         "vmax": 1e3,  # colormap limits
-        "cmap": "rainbow",
+        "cmap": "bwr",
         "plane": [
             int(Nx / 2),  # x
             slice(0, Ny),  # y
@@ -254,8 +255,8 @@ if run_wakefield:
     solver.wakesolve(
         wakelength=wakelength,
         wake=wake,
-        plot=False,  # turn False for speedup
-        plot_every=30,
+        plot=True,  # turn False for speedup
+        plot_every=100,
         plot_until=3000,
         **plotkw2D,
     )
