@@ -208,16 +208,16 @@ class Beam:
                 root=solver.size - 1,
             )
 
-        # Match the field buffers' memory order for the per-step broadcasts.
+        # Transfer the templates to the field backend in Fortran order.
         xp = solver.E_trans.xp
         low_ex, low_ey, low_hx, low_hy = self._tfsf_field_templates.get("low")
         high_ex, high_ey, high_hx, high_hy = self._tfsf_field_templates.get("high")
         self._dispersion_templates = {
             "low": (
-                xp.asfortranarray(low_ex),
-                xp.asfortranarray(low_ey),
-                xp.asfortranarray(low_hx),
-                xp.asfortranarray(low_hy),
+                xp.asarray(low_ex, order="F"),
+                xp.asarray(low_ey, order="F"),
+                xp.asarray(low_hx, order="F"),
+                xp.asarray(low_hy, order="F"),
             ),
             "delta": None,
         }
@@ -229,10 +229,10 @@ class Beam:
             and np.array_equal(low_hy, high_hy)
         ):
             self._dispersion_templates["delta"] = (
-                xp.asfortranarray(high_ex - low_ex),
-                xp.asfortranarray(high_ey - low_ey),
-                xp.asfortranarray(high_hx - low_hx),
-                xp.asfortranarray(high_hy - low_hy),
+                xp.asarray(high_ex - low_ex, order="F"),
+                xp.asarray(high_ey - low_ey, order="F"),
+                xp.asarray(high_hx - low_hx, order="F"),
+                xp.asarray(high_hy - low_hy, order="F"),
             )
 
         # Set the correction bounds on the staggered grid.

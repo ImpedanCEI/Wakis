@@ -255,7 +255,7 @@ def test_straight_pipe_wake(tmp_path, straight_pipe_grid, dtype):
     assert abs(wake.Zy[0]) < dc_tolerance
 
 
-def test_dispersion_straight_pipe_wake(tmp_path):
+def test_dispersion_straight_pipe_wake(tmp_path, use_gpu):
     """An off-axis relativistic bunch should produce no geometric wake in a straight pipe.
 
     Use the 5 mm bunch and rectangular PEC pipe from issue #136. Check that
@@ -287,6 +287,7 @@ def test_dispersion_straight_pipe_wake(tmp_path):
         bc_low=["pec", "pec", "cpml"],
         bc_high=["pec", "pec", "cpml"],
         n_pml=round(0.005 / dz),
+        use_gpu=use_gpu,
         verbose=0,
     )
     corrected.wakesolve(compute_plane="both")
@@ -416,7 +417,7 @@ def test_dispersion_preserves_taper_wake(tmp_path):
     assert np.linalg.norm(coarse_tail - fine_tail) < 0.2 * np.linalg.norm(fine_tail)
 
 
-def test_dispersion_unequal_templates_faraday(tmp_path):
+def test_dispersion_unequal_templates_faraday(tmp_path, use_gpu):
     """Check the first magnetic update where two unequal TF/SF templates blend.
 
     An off-axis beam crosses a one-sided PEC step. At an interior plane, the
@@ -434,7 +435,9 @@ def test_dispersion_unequal_templates_faraday(tmp_path):
         verbose=0,
     )
     boundary = ["pec", "pec", "cpml"]
-    solver = SolverTD(grid, bc_low=boundary, bc_high=boundary, n_pml=5, verbose=0)
+    solver = SolverTD(
+        grid, bc_low=boundary, bc_high=boundary, n_pml=5, use_gpu=use_gpu, verbose=0
+    )
     beam = Beam(sigmaz=0.005, ysource=-0.001)
     k = 3 * solver.Nz // 4
     z_h = solver.tz[k + 1]
