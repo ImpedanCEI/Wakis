@@ -586,26 +586,29 @@ solver = SolverFrequencyDomain(grid,
 - Supported boundary conditions are `pec`, `pmc` and `periodic`. Absorbing
   boundaries (ABC, PML, CPML) are not supported yet.
 - The memory of a direct solve grows much faster than in time domain, about
-  `1 kB * N**(4/3)` for `N` unknowns (roughly three per cell): 4.6 GB for
-  100 000 and 100 GB for one million unknowns. The solver prints this
-  estimate of the factor size (`solver.memory_estimate`, in bytes) before
+  `0.2 kB * N**(4/3)` with PARDISO for `N` unknowns (roughly three per
+  cell): 0.9 GB for 100 000 and 20 GB for one million unknowns. With SciPy's
+  SuperLU it is about five times more, and its peak can be twice that. The
+  solver prints this estimate (`solver.memory_estimate`, in bytes) before
   any solve; compare it with the memory available to your machine or job,
   and start with coarser meshes than in time domain. It is accurate to about
-  a factor of two: PARDISO stays below it, while SciPy's SuperLU can need
-  about twice as much at its peak, so use PARDISO for large problems.
+  a factor of two.
 
 ### Faster linear solver (optional)
 
 By default the systems are solved with SciPy's sparse direct solver. With
-the package `pypardiso` (Intel MKL PARDISO), the solves are multithreaded
-and typically more than ten times faster:
+the package `pydiso` (Intel MKL PARDISO), the solves are multithreaded and,
+for 3D problems, typically about a hundred times faster:
 
 ```bash
 pip install wakis[pardiso]
 ```
 
 The solver then uses PARDISO automatically. `use_pardiso=False` forces
-SciPy, `use_pardiso=True` requires PARDISO.
+SciPy, `use_pardiso=True` requires PARDISO. MKL runs on x86-64 processors
+(Intel and AMD), not on Apple Silicon. `pydiso` has pip wheels for
+Python >= 3.12 on Linux and Windows; for Python 3.10 and 3.11 or on Intel
+Macs, install it from conda-forge (`conda install -c conda-forge pydiso`).
 
 ### Beam-coupling impedance
 

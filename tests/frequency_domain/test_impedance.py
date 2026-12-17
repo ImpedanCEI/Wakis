@@ -61,8 +61,8 @@ BACKENDS = [
     pytest.param(
         True,
         marks=pytest.mark.skipif(
-            importlib.util.find_spec("pypardiso") is None,
-            reason="pypardiso not installed",
+            importlib.util.find_spec("pydiso") is None,
+            reason="pydiso not installed",
         ),
     ),
 ]

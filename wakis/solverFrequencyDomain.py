@@ -4,7 +4,7 @@
 # ########################################### #
 
 import numpy as np
-from scipy.sparse import bmat, diags
+from scipy.sparse import diags
 from scipy.sparse.linalg import eigsh, spsolve
 
 from .routinesFrequencyDomain import RoutinesFrequencyDomainMixin
@@ -13,16 +13,19 @@ from .solver import Solver
 try:
     # Optional: Intel MKL PARDISO, a multithreaded sparse direct solver with
     # nested-dissection ordering, much faster than SciPy's SuperLU for 3D FIT.
-    from pypardiso import PyPardisoSolver
+    from pydiso.mkl_solver import MKLPardisoSolver
 except ImportError:
-    PyPardisoSolver = None
+    MKLPardisoSolver = None
 
-# Size of the factors of a 3D FIT system with N unknowns, alpha * N^(4/3)
-# bytes (nested-dissection scaling). Calibrated
-# on boxes and cavities up to 7e4 unknowns: PARDISO 0.6-0.7 kB, SciPy's
-# SuperLU 0.5-1.1 kB (growing with N, no nested-dissection ordering). The
-# peak of SuperLU is about twice its factors.
-MEMORY_PER_UNKNOWN_4_3 = 1e3
+# PARDISO matrix type 6: complex symmetric (A = A^T, not Hermitian).
+PARDISO_COMPLEX_SYMMETRIC = 6
+
+# Peak memory of one factorization of a 3D FIT system with N unknowns,
+# alpha * N^(4/3) bytes (nested-dissection scaling). Calibrated on the
+# notebook-005 cavity from 3.3e4 to 5.5e5 unknowns: complex-symmetric PARDISO
+# 0.18-0.19 kB. SciPy's SuperLU stores 0.5-1.1 kB of factors (growing with N,
+# no nested-dissection ordering) and peaks at about twice that.
+MEMORY_PER_UNKNOWN_4_3 = {"pardiso": 0.2e3, "scipy": 1e3}
 
 
 class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
@@ -50,15 +53,15 @@ class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
             periodic (default), PEC/electric or PMC/magnetic.
         use_pardiso : bool or None, optional
             Linear solver for ``solve``: True uses Intel MKL PARDISO
-            (package ``pypardiso``), False SciPy's SuperLU. None (default)
-            uses PARDISO if ``pypardiso`` is installed.
+            (package ``pydiso``), False SciPy's SuperLU. None (default)
+            uses PARDISO if ``pydiso`` is installed.
         **kwargs
             Passed to ``Solver``: ``use_stl``, ``dtype``, ``bg``, ``verbose``.
         """
-        if use_pardiso and PyPardisoSolver is None:
-            raise ImportError("use_pardiso=True needs the package 'pypardiso'.")
+        if use_pardiso and MKLPardisoSolver is None:
+            raise ImportError("use_pardiso=True needs the package 'pydiso'.")
         self.use_pardiso = (
-            PyPardisoSolver is not None if use_pardiso is None else use_pardiso
+            MKLPardisoSolver is not None if use_pardiso is None else use_pardiso
         )
 
         bcs = {bc.lower() for bc in (*bc_low, *bc_high)}
@@ -80,15 +83,16 @@ class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
         Estimate the memory of one factorization of the system matrix.
 
         Unlike time stepping, whose memory grows linearly with the number of
-        cells, the factors of a direct solve need about 1 kB * N^(4/3) for N
-        unknowns (``memory_estimate`` [bytes]); e.g. 4.6 GB for 1e5 and
-        100 GB for 1e6 unknowns. Accurate to about a factor of two: PARDISO
-        stays below it, SciPy's SuperLU can need twice as much at its peak.
-        Comparing it with the available memory is left to the user, who can
-        check it before any solve.
+        cells, a direct solve needs about alpha * N^(4/3) for N unknowns
+        (``memory_estimate`` [bytes]): alpha = 0.2 kB with PARDISO, e.g.
+        0.9 GB for 1e5 and 20 GB for 1e6 unknowns, and 1 kB with SciPy's
+        SuperLU, whose peak can be twice that. Accurate to about a factor of
+        two. Comparing it with the available memory is left to the user, who
+        can check it before any solve.
         """
         n_unknowns = len(self.free_E_idx)
-        self.memory_estimate = MEMORY_PER_UNKNOWN_4_3 * n_unknowns ** (4 / 3)
+        alpha = MEMORY_PER_UNKNOWN_4_3["pardiso" if self.use_pardiso else "scipy"]
+        self.memory_estimate = alpha * n_unknowns ** (4 / 3)
         if self.verbose:
             print(
                 f"Frequency-domain system: {n_unknowns} unknowns, about "
@@ -189,23 +193,16 @@ class SolverFrequencyDomain(RoutinesFrequencyDomainMixin, Solver):
         """
         Solve A x = b on the active electric DOFs (``free_E_idx``).
 
-        PARDISO (``pypardiso``) takes real matrices only, so the complex
-        system is solved in its real form
-        [[Re A, -Im A], [Im A, Re A]] [Re x; Im x] = [Re b; Im b].
-        MKL's memory is released after the solve.
+        A is complex symmetric (diagonal material matrices plus
+        C^T Mnu C), so PARDISO factors only its upper triangle with
+        symmetric pivoting: about 4x less memory and time than the
+        equivalent real nonsymmetric system of twice the size. MKL's memory
+        is released with the solver object after the solve.
         """
         if not self.use_pardiso:
             return spsolve(A, b)
-
-        n = A.shape[0]
-        A = A.tocsr()
-        real_form = bmat([[A.real, -A.imag], [A.imag, A.real]], format="csr")
-        pardiso = PyPardisoSolver()
-        try:
-            x = pardiso.solve(real_form, np.concatenate([b.real, b.imag]))
-        finally:
-            pardiso.free_memory(everything=True)
-        return x[:n] + 1j * x[n:]
+        pardiso = MKLPardisoSolver(A.tocsr(), matrix_type=PARDISO_COMPLEX_SYMMETRIC)
+        return pardiso.solve(np.asarray(b, dtype=np.complex128))
 
     def solve_eigenmodes(self, n_modes=6, target_frequency=None):
         """
