@@ -58,6 +58,9 @@ setup(
     ],
     extras_require={
         "gpu": ["cupy"],
+        # Faster sparse direct solver for SolverFrequencyDomain
+        # (pip wheels for Python >= 3.12; conda-forge also for 3.10/3.11)
+        "pardiso": ["pydiso"],
         "all": [
             "pyvista[jupyter]>=0.47.0",
             "jupyterlab",

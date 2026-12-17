@@ -5,6 +5,7 @@ This guide describes the physics and numerical methods behind Wakis.
 - **Introduction.** Why wakefields and beam-coupling impedance matter in accelerators, and when to use analytical models or 3D simulations.
 - **Electromagnetic formulation.** How the Finite Integration Technique (FIT) discretizes Maxwell’s equations on a staggered Cartesian grid, and how Wakis advances the fields with an explicit leapfrog scheme. This section covers sources, boundary conditions, STL material sampling, GPU acceleration with CuPy, and MPI domain decomposition with `mpi4py`.
 - **Wake potential, impedance, and wake factors.** How `WakeSolver` integrates the longitudinal electric field along a test particle’s trajectory, derives the transverse wake potentials, computes the beam-coupling impedance, and evaluates loss and kick factors.
+- **Frequency-domain solver.** How `SolverFrequencyDomain` solves the same discrete equations for one frequency at a time, computes the longitudinal and transverse impedance and the eigenmodes, and what its direct solves cost in memory.
 
 ```{contents}
 :depth: 3
@@ -795,3 +796,90 @@ The wake and impedance analysis is performed within the `WakeSolver` class in `W
 - **Interoperability**: Wakis can read field maps in HDF5, CSV, or NumPy format
 - **Subvolume extraction** and interpolation are supported for field-based post-processing
 ```
+
+(frequency-domain-solver)=
+## 4. 🔁 Frequency-domain solver
+
+This section describes the frequency-domain solver `SolverFrequencyDomain`;
+its use is described in the {ref}`User's guide <frequency-domain-usersguide>`.
+
+The time-domain solver advances the Maxwell Grid Equations (2a)–(2b)
+(section *Maxwell Grid Equations*) step by
+step. The frequency-domain solver solves the same discrete equations for a
+time-harmonic excitation, one linear system per frequency (for FIT in the time
+and frequency domain, see [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103)). It uses the curl
+matrix, the metric and the material matrices assembled by `Solver`, the
+base shared with the time-domain solver `SolverTD`, so
+it works with any geometry mode of the grid: a different geometry mode only
+changes the values of these matrices.
+
+**System of equations.** With the phasor convention $e^{+j\omega t}$, the time
+derivative becomes $j\omega$. Eliminating the magnetic grid voltages from
+(2a)–(2b) gives, for the electric grid voltages $\mathbf{e} = \mathbf{D}_s\mathbf{E}$
+and the electric currents $\mathbf{j}$ through the dual faces,
+
+$$
+\mathbf{A}(\omega)\,\mathbf{e} = -\mathbf{j},
+\qquad
+\mathbf{A}(\omega) = \mathbf{M}_\sigma + j\omega\,\mathbf{M}_\varepsilon
++ \frac{1}{j\omega}\,\mathbf{C}^T\mathbf{M}_\nu\mathbf{C},
+$$
+
+with the diagonal matrices
+
+$$
+\mathbf{M}_\nu = \widetilde{\mathbf{D}}_s\mathbf{M}_\mu^{-1}\mathbf{D}_A^{-1},
+\qquad
+\mathbf{M}_\varepsilon = \widetilde{\mathbf{D}}_A\mathbf{M}_\varepsilon\mathbf{D}_s^{-1},
+\qquad
+\mathbf{M}_\sigma = \widetilde{\mathbf{D}}_A\mathbf{M}_\sigma\mathbf{D}_s^{-1}
+$$
+
+(in the code `Mnu`, `Meps`, `Msigma`, and the curl–curl matrix `tCMnuC` $=\mathbf{C}^T\mathbf{M}_\nu\mathbf{C}$). The symmetric stencil makes the dual curl the transpose of $\mathbf{C}$, so $\mathbf{A}$ is complex symmetric, $\mathbf{A}^T = \mathbf{A}$. Conductive materials enter through $\mathbf{M}_\sigma$ without any time-step condition. The Finite Integration Technique, including its frequency-domain form, goes back to T. Weiland, "A discretization method for the solution of Maxwell's equations for six-component fields", *Archiv für Elektronik und Übertragungstechnik (AEÜ)* 31, 116–120 (1977), and is summarized in [Clemens and Weiland (2001)](https://doi.org/10.2528/PIER00080103).
+
+**Reduced unknowns.** Only the electric DOFs are reduced; the magnetic DOFs stay in the full space, where PMC walls are zero rows of $\mathbf{C}$. An electric DOF is removed if
+
+- it lies in a perfect conductor ($\varepsilon^{-1} = 0$),
+- it lies on a PEC wall or is the high-side copy of a periodic boundary. `Solver` imposes both on the curl, so their columns of $\mathbf{C}$ are zero,
+- it is a zero-length ghost edge of the symmetric stencil ($L = 0$).
+
+**Beam and impedance.** A beam with velocity $v = \beta c$ and current $I$ along $+z$ is the current $j_z = I\,e^{-jkz}$, $k = \omega/v$, on the $E_z$ edges of the grid line nearest to $(x_\text{source}, y_\text{source})$, at the edge midpoints, as for the time-domain beam source. The longitudinal impedance is the voltage seen by a test particle on the $E_z$ line nearest to $(x_\text{test}, y_\text{test})$:
+
+$$
+Z_\parallel(\omega) = -\frac{1}{I}\sum_{k} e_{z,k}\, e^{+jkz_k},
+$$
+
+summed over all physical $E_z$ edges. This has the sign convention of the time-domain impedance (section *From Wake to Impedance*); notebook `005_Frequency-domain-solver.ipynb` compares both. The beam line must not cross a perfect conductor.
+
+The transverse impedance follows from the Panofsky–Wenzel theorem (e.g. A. W. Chao, *Physics of Collective Beam Instabilities in High Energy Accelerators*, Wiley, 1993), as in time domain (`WakeSolver.calc_trans_WP`). There, $\mathbf W_\perp(s) = -\nabla_\perp\int_{-\infty}^{s} W_\parallel\,ds'$ and $Z_\perp = j\,\widetilde W_\perp/(v\widetilde\lambda)$, $Z_\parallel = -\widetilde W_\parallel/(v\widetilde\lambda)$; the integral over $s$ is a division by $jk$ in the frequency domain, so
+
+$$
+Z_{x,y}(\omega) = \frac{v}{\omega}\,\frac{\partial Z_\parallel}{\partial x_\text{test},\,\partial y_\text{test}},
+$$
+
+with the derivative taken by the same 3-point weights as in time domain, over $Z_\parallel$ on the $E_z$ lines next to the test position. These come from the same solve, so the transverse impedance needs no extra solves. As in time domain, $Z_{x,y}$ [Ω] are not divided by the beam offset.
+
+**Eigenmodes.** Without losses, the source-free system is the generalized eigenvalue problem
+
+$$
+\mathbf{C}^T\mathbf{M}_\nu\mathbf{C}\;\mathbf{e}_n = \omega_n^2\,\mathbf{M}_\varepsilon\,\mathbf{e}_n,
+$$
+
+solved by shift-invert Lanczos iteration about a target frequency. The curl–curl operator has a large nullspace of discrete gradient fields (static fields, $\omega_n = 0$), which can appear among the results near a small target and are not resonant modes. Expanding the beam-driven solution in these modes gives the modal impedance
+
+$$
+Z_n(\omega) = \frac{j\omega\, T_n S_n}{C_n\,(\omega_n^2 - \omega^2)},
+\qquad
+S_n = \sum_k e^*_{n,z,k}\, e^{-jkz_k},\quad
+T_n = \sum_k e_{n,z,k}\, e^{+jkz_k},\quad
+C_n = \mathbf{e}_n^H\mathbf{M}_\varepsilon\mathbf{e}_n,
+$$
+
+with $S_n$ on the source line and $T_n$ on the test line; it is independent of the eigenvector normalization. Near a resonance, the impedance of the direct solve approaches the modal term of that mode. The transverse impedance of the modes follows from $T_n$ on the neighbouring $E_z$ lines, as for the direct solve.
+
+**Linear solver and memory.** Each frequency needs one factorization of the sparse matrix $\mathbf{A}(\omega)$. Unlike time stepping, whose memory grows linearly with the number of cells, a sparse direct factorization of a 3D problem with $N$ unknowns needs memory growing as about $N^{4/3}$ with a nested-dissection ordering: separators of $N^{2/3}$ unknowns leave dense blocks of $N^{4/3}$ entries. By default, SciPy's SuperLU is used. If the package `pydiso` is installed, Intel MKL PARDISO, a multithreaded solver with nested-dissection ordering, is used instead. Since $\mathbf{M}_\sigma$ and $\mathbf{M}_\varepsilon$ are diagonal and $\mathbf{C}^T\mathbf{M}_\nu\mathbf{C}$ is symmetric, $\mathbf{A}(\omega) = \mathbf{A}(\omega)^T$ is complex symmetric (not Hermitian), and PARDISO factors only its upper triangle with symmetric pivoting. Compared with the equivalent real nonsymmetric system of twice the size, this needs about 4 times less memory and 4–5 times less time. Wakis estimates the peak memory of one factorization (`memory_estimate`) as $\alpha N^{4/3}$, with $\alpha = 0.2$ kB for PARDISO, calibrated on the cavity of notebook `005` from $3.3\times10^4$ to $5.5\times10^5$ unknowns (0.18–0.19 kB), e.g. 0.9 GB for $10^5$ and 20 GB for $10^6$ unknowns, and $\alpha = 1$ kB for SuperLU. SuperLU stored 0.95 GB of factors for the $3.3\times10^4$ unknowns of that cavity but needed about 1.8 GB at its peak, and its ordering is not a nested dissection, so its memory grows faster with $N$; it was also about 150 times slower than PARDISO there (60 s against 0.4 s per frequency, six cores). The factorization time of PARDISO grew as about $N^2$ between $2.8\times10^5$ and $5.5\times10^5$ unknowns (14 s and 55 s).
+
+**Limits.**
+- Boundary conditions: PEC, PMC and periodic. Absorbing boundaries (ABC, PML, CPML) are not supported yet, so open structures are closed by these walls.
+- The eigenmode solver is lossless ($\mathbf{M}_\sigma = 0$).
+- The direct solver limits the problem size (see the memory estimate); an iterative solver for the curl–curl system would need a dedicated preconditioner.

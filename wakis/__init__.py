@@ -12,6 +12,7 @@ from . import (
     logger,
     materials,
     solver,
+    solverFrequencyDomain,
     solverTD,
     sources,
     wakeSolver,
@@ -22,5 +23,6 @@ from .field_monitors import FieldMonitor
 from .gridFIT3D import GridFIT3D
 from .logger import Logger
 from .solver import Solver
+from .solverFrequencyDomain import SolverFrequencyDomain
 from .solverTD import SolverFIT3D, SolverTD
 from .wakeSolver import WakeSolver
